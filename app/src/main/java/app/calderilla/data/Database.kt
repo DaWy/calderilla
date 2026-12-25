@@ -1,0 +1,96 @@
+package app.calderilla.data
+
+import android.content.Context
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface ExpenseDao {
+    @Query("SELECT * FROM expense WHERE deleted = 0 AND day BETWEEN :from AND :to ORDER BY day DESC, createdAt DESC")
+    fun between(from: Long, to: Long): Flow<List<Expense>>
+
+    @Query("SELECT COALESCE(SUM(amount), 0) FROM expense WHERE deleted = 0 AND day = :day")
+    fun totalOn(day: Long): Flow<Long>
+
+    @Query("SELECT COALESCE(SUM(amount), 0) FROM expense WHERE deleted = 0 AND day = :day")
+    fun totalOnNow(day: Long): Long
+
+    @Query("SELECT * FROM expense WHERE deleted = 0 ORDER BY day, createdAt")
+    fun allLive(): List<Expense>
+
+    @Query("SELECT * FROM expense")
+    fun all(): List<Expense>
+
+    @Query("SELECT * FROM expense WHERE id = :id")
+    fun find(id: String): Expense?
+
+    @Upsert
+    fun put(expense: Expense)
+}
+
+@Dao
+interface CategoryDao {
+    @Query("SELECT * FROM category ORDER BY position, name")
+    fun observeAll(): Flow<List<Category>>
+
+    @Query("SELECT * FROM category")
+    fun all(): List<Category>
+
+    @Query("SELECT * FROM category WHERE id = :id")
+    fun find(id: String): Category?
+
+    @Upsert
+    fun put(category: Category)
+
+    @Query("SELECT COUNT(*) FROM category")
+    fun count(): Int
+}
+
+@Dao
+interface PeerDao {
+    @Query("SELECT * FROM peer ORDER BY name")
+    fun observeAll(): Flow<List<Peer>>
+
+    @Query("SELECT * FROM peer")
+    fun all(): List<Peer>
+
+    @Query("SELECT * FROM peer WHERE id = :id")
+    fun find(id: String): Peer?
+
+    @Upsert
+    fun put(peer: Peer)
+
+    @Query("UPDATE peer SET host = :host, port = :port WHERE id = :id")
+    fun setAddress(id: String, host: String, port: Int)
+
+    /** Sin [host] (sincronizado por Bluetooth) se conserva la última dirección conocida. */
+    @Query("UPDATE peer SET name = :name, host = COALESCE(:host, host), port = :port, lastSync = :at WHERE id = :id")
+    fun markSynced(id: String, name: String, host: String?, port: Int, at: Long)
+
+    @Query("DELETE FROM peer WHERE id = :id")
+    fun remove(id: String)
+}
+
+@Dao
+interface StampDao {
+    @Query("SELECT MAX((SELECT COALESCE(MAX(stamp), 0) FROM expense), (SELECT COALESCE(MAX(stamp), 0) FROM category))")
+    fun latest(): Long
+}
+
+@Database(entities = [Expense::class, Category::class, Peer::class], version = 1)
+abstract class AppDatabase : RoomDatabase() {
+    abstract fun expenses(): ExpenseDao
+    abstract fun categories(): CategoryDao
+    abstract fun peers(): PeerDao
+    abstract fun stamps(): StampDao
+
+    companion object {
+        fun open(context: Context): AppDatabase =
+            Room.databaseBuilder(context, AppDatabase::class.java, "calderilla.db").build()
+    }
+}

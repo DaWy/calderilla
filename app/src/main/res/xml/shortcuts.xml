@@ -1,0 +1,11 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:icon="@drawable/ic_add"
+        android:shortcutId="add"
+        android:shortcutShortLabel="@string/add_expense">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="app.calderilla.quick.QuickAddActivity"
+            android:targetPackage="app.calderilla" />
+    </shortcut>
+</shortcuts>

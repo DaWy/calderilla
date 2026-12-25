@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Calderilla</string>
+    <string name="add_expense">Añadir gasto</string>
+    <string name="add">Añadir</string>
+    <string name="today">Hoy</string>
+    <string name="widget_name">Gasto de hoy</string>
+    <string name="widget_description">El total de hoy y un botón para anotar</string>
+    <string name="zero" translatable="false">0</string>
+</resources>
