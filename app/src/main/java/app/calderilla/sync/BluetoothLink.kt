@@ -34,9 +34,7 @@ import java.util.UUID
 import kotlin.concurrent.thread
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.withTimeoutOrNull
 
 enum class BluetoothState { Unsupported, NeedsPermission, Off, On }
 
@@ -215,7 +213,7 @@ class BluetoothLink(
     suspend fun find(deviceId: String, waitMillis: Long): BluetoothSocket? {
         if (_state.value != BluetoothState.On || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         val tag = tagOf(deviceId)
-        val found = withTimeoutOrNull(waitMillis) { nearby.first { it[tag]?.isFresh() == true }[tag] } ?: return null
+        val found = nearby.awaitValue(waitMillis) { seen -> seen[tag]?.takeIf { it.isFresh() } } ?: return null
         return try {
             found.device.createInsecureL2capChannel(found.channel)
         } catch (e: IOException) {
