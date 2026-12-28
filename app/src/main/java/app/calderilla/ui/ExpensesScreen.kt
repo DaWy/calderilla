@@ -67,10 +67,12 @@ fun ExpensesScreen(
     categories: List<Category>,
     currency: String,
     today: LocalDate,
-    /** Nombre del otro móvil si el gasto se anotó allí. */
+    /** Quién anotó el gasto, si hay que distinguirlo. */
     authorOf: (Expense) -> String?,
     onMonth: (YearMonth) -> Unit,
     onOpen: (Expense) -> Unit,
+    onArchive: (Expense) -> Unit,
+    onDelete: (Expense) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val byId = remember(categories) { categories.associateBy { it.id } }
@@ -79,8 +81,16 @@ fun ExpensesScreen(
         expenses.groupBy { it.categoryId }.mapValues { (_, list) -> list.sumOf { it.amount } }
             .entries.sortedByDescending { it.value }
     }
-    val days = remember(expenses, filter) {
-        expenses.filter { filter == null || it.categoryId == filter }.groupBy { it.day }.toList()
+    var showArchived by rememberSaveable(month) { mutableStateOf(false) }
+    var openRow by remember(month) { mutableStateOf<String?>(null) }
+    val matching = remember(expenses, filter) { expenses.filter { filter == null || it.categoryId == filter } }
+    val archived = matching.count { it.archived }
+    // Los días sin nada visible no se muestran, pero el total de cada día incluye lo archivado.
+    val days = remember(matching, showArchived) {
+        matching.groupBy { it.day }.mapNotNull { (day, list) ->
+            val visible = list.filter { showArchived || !it.archived }
+            if (visible.isEmpty()) null else Triple(day, visible, list.sumOf { it.amount })
+        }
     }
 
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
@@ -108,7 +118,7 @@ fun ExpensesScreen(
                 onClick = { filter = if (filter == id) null else id },
             )
         }
-        days.forEach { (day, list) ->
+        days.forEach { (day, list, total) ->
             item("dia-$day") {
                 Row(
                     Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 4.dp),
@@ -116,21 +126,52 @@ fun ExpensesScreen(
                 ) {
                     Text(dayLabel(LocalDate.ofEpochDay(day), today), style = MaterialTheme.typography.titleMedium)
                     Text(
-                        Money.format(list.sumOf { it.amount }, currency),
+                        Money.format(total, currency),
                         style = MaterialTheme.typography.titleMedium.tabular,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
             items(list, key = { it.id }) { expense ->
-                ExpenseRow(expense, byId[expense.categoryId], currency, authorOf(expense), onClick = { onOpen(expense) })
+                val actions = listOf(
+                    SwipeAction(
+                        "Editar", R.drawable.ic_edit,
+                        MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer,
+                    ) { onOpen(expense) },
+                    SwipeAction(
+                        if (expense.archived) "Recuperar" else "Archivar", R.drawable.ic_archive,
+                        MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer,
+                    ) { onArchive(expense) },
+                    SwipeAction(
+                        "Eliminar", R.drawable.ic_delete,
+                        MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer,
+                    ) { onDelete(expense) },
+                )
+                SwipeRow(
+                    actions = actions,
+                    open = openRow == expense.id,
+                    onOpenChange = { open -> if (open) openRow = expense.id else if (openRow == expense.id) openRow = null },
+                ) { accessible ->
+                    ExpenseRow(
+                        expense, byId[expense.categoryId], currency, authorOf(expense),
+                        onClick = { if (openRow != null) openRow = null else onOpen(expense) },
+                        modifier = accessible,
+                    )
+                }
+            }
+        }
+        if (archived > 0) {
+            item("archivados") {
+                TextButton(onClick = { showArchived = !showArchived }, Modifier.fillMaxWidth().padding(top = 16.dp)) {
+                    Text(if (showArchived) "Ocultar archivados" else "Ver archivados ($archived)")
+                }
             }
         }
     }
 }
 
 @Composable
-private fun MonthHeader(month: YearMonth, total: String, today: LocalDate, onMonth: (YearMonth) -> Unit) {
+fun MonthHeader(month: YearMonth, total: String, today: LocalDate, onMonth: (YearMonth) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { onMonth(month.minusMonths(1)) }) {
@@ -184,9 +225,16 @@ private fun CategoryTotal(
 }
 
 @Composable
-fun ExpenseRow(expense: Expense, category: Category?, currency: String, author: String?, onClick: () -> Unit) {
+fun ExpenseRow(
+    expense: Expense,
+    category: Category?,
+    currency: String,
+    author: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Editar", onClick = onClick)
+        modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Editar", onClick = onClick)
             .padding(horizontal = 4.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -199,7 +247,11 @@ fun ExpenseRow(expense: Expense, category: Category?, currency: String, author: 
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val details = listOfNotNull(category?.name.takeIf { expense.note.isNotEmpty() }, author?.let { "desde $it" })
+            val details = listOfNotNull(
+                category?.name.takeIf { expense.note.isNotEmpty() },
+                author?.let { "por $it" },
+                "archivado".takeIf { expense.archived },
+            )
             if (details.isNotEmpty()) {
                 Text(
                     details.joinToString(", "),

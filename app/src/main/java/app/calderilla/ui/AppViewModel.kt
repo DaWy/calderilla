@@ -30,6 +30,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val sync = app.sync
     val deviceId = app.prefs.deviceId
     val deviceName = app.prefs.deviceName
+    val personName = app.prefs.personName
     val currency = app.prefs.currency
     val background = app.prefs.background
 
@@ -43,6 +44,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val todayTotal: StateFlow<Long> = _today.flatMapLatest(repo::totalOn).state(0)
     val monthExpenses: StateFlow<List<Expense>> =
         _month.flatMapLatest { repo.expensesBetween(it.atDay(1), it.atEndOfMonth()) }.state(emptyList())
+
+    val previousMonthExpenses: StateFlow<List<Expense>> = _month.flatMapLatest {
+        val previous = it.minusMonths(1)
+        repo.expensesBetween(previous.atDay(1), previous.atEndOfMonth())
+    }.state(emptyList())
 
     private val _lastAdded = MutableStateFlow<Expense?>(null)
     val lastAdded = _lastAdded.asStateFlow()
@@ -99,6 +105,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Verdadero una sola vez: la primera que hace falta la notificación fija. */
     fun shouldAskNotifications(): Boolean = !app.prefs.askedNotifications.also { app.prefs.askedNotifications = true }
+
+    fun setPersonName(name: String) {
+        if (name == personName.value) return
+        app.prefs.setPersonName(name)
+        sync.onNameChange()
+    }
 
     fun setCurrency(code: String) = app.prefs.setCurrency(code)
 

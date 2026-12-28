@@ -257,6 +257,7 @@ private fun List<Syncable>.toJson() = JSONArray().also { array ->
         when (row) {
             is Expense -> json.put("type", "expense").put("amount", row.amount).put("category", row.categoryId)
                 .put("note", row.note).put("day", row.day).put("createdAt", row.createdAt).put("createdBy", row.createdBy)
+                .put("archived", row.archived)
             is Category -> json.put("type", "category").put("name", row.name).put("emoji", row.emoji)
                 .put("color", row.color).put("position", row.position)
         }
@@ -272,6 +273,7 @@ private fun JSONArray.toRows(): List<Syncable> = List(length()) { index ->
                 note = getString("note"), day = getLong("day"), createdAt = getLong("createdAt"),
                 createdBy = getString("createdBy"), deleted = getBoolean("deleted"),
                 stamp = getLong("stamp"), editor = getString("editor"),
+                archived = optBoolean("archived"), // Las versiones anteriores a la 1.3 no lo envían.
             )
             "category" -> Category(
                 id = getString("id"), name = getString("name"), emoji = getString("emoji"),

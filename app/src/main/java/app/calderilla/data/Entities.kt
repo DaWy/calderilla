@@ -1,5 +1,6 @@
 package app.calderilla.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -36,6 +37,8 @@ data class Expense(
     override val deleted: Boolean = false,
     override val stamp: Long = 0,
     override val editor: String = "",
+    /** Fuera de la lista, pero sigue contando en todos los totales. */
+    @ColumnInfo(defaultValue = "0") val archived: Boolean = false,
 ) : Syncable
 
 @Entity(tableName = "category")

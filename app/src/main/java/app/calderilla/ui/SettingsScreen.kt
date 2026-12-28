@@ -106,6 +106,9 @@ fun SettingsScreen(viewModel: AppViewModel, modifier: Modifier = Modifier) {
     val categories = allCategories.filterNot { it.deleted }
     val currency by viewModel.currency.collectAsStateWithLifecycle()
 
+    val personName by viewModel.personName.collectAsStateWithLifecycle()
+    var naming by rememberSaveable { mutableStateOf(false) }
+
     var showingCode by rememberSaveable { mutableStateOf(false) }
     var pairingWith by remember { mutableStateOf<String?>(null) }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
@@ -159,6 +162,15 @@ fun SettingsScreen(viewModel: AppViewModel, modifier: Modifier = Modifier) {
     }
 
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+        SectionTitle("Quién anota")
+        ListItem(
+            headlineContent = { Text("Tu nombre") },
+            supportingContent = {
+                Text(personName.ifEmpty { "Sin definir. En los otros móviles tus gastos salen como ${viewModel.deviceName}." })
+            },
+            modifier = Modifier.clickable(onClickLabel = "Cambiar") { naming = true },
+        )
+
         SectionTitle("Sincronizar con otro móvil")
         if (peers.isEmpty()) {
             Text(
@@ -310,6 +322,17 @@ fun SettingsScreen(viewModel: AppViewModel, modifier: Modifier = Modifier) {
     }
     editing?.let { category ->
         CategoryDialog(category, isNew = allCategories.none { it.id == category.id }, onSave = viewModel::saveCategory) { editing = null }
+    }
+    if (naming) {
+        TextDialog(
+            title = "Tu nombre",
+            initial = personName,
+            maxLength = 30,
+            capitalization = KeyboardCapitalization.Words,
+            supporting = "Vacío, se usa el nombre del móvil",
+            onDone = viewModel::setPersonName,
+            onDismiss = { naming = false },
+        )
     }
     if (choosingCurrency) CurrencyDialog(currency, viewModel::setCurrency) { choosingCurrency = false }
 }

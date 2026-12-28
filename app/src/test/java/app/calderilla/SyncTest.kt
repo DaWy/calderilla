@@ -117,6 +117,15 @@ class SyncTest {
         assertTrue(a.rows.getValue("1").deleted)
     }
 
+    @Test fun `archivar se propaga sin borrar`() {
+        val a = Phone("a").apply { put(expense("1", 20, "a").copy(archived = true)) }
+        val b = Phone("b").apply { put(expense("1", 10, "b")) }
+        sync(a, b)
+        val received = b.rows.getValue("1") as Expense
+        assertTrue(received.archived)
+        assertFalse(received.deleted)
+    }
+
     @Test fun `clave distinta no intercambia nada`() {
         val a = Phone("a").apply { put(expense("1", 10, "a")) }
         val b = Phone("b").apply { put(expense("2", 10, "b")) }

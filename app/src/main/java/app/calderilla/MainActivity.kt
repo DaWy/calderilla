@@ -21,12 +21,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,10 +48,12 @@ import app.calderilla.data.Money
 import app.calderilla.ui.AppViewModel
 import app.calderilla.ui.CalderillaTheme
 import app.calderilla.ui.CaptureScreen
+import app.calderilla.ui.CompareScreen
 import app.calderilla.ui.EditExpenseSheet
 import app.calderilla.ui.ExpensesScreen
 import app.calderilla.ui.SettingsScreen
 import app.calderilla.ui.tabular
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val viewModel: AppViewModel by viewModels()
@@ -65,6 +73,7 @@ class MainActivity : ComponentActivity() {
 private enum class Tab(val label: String, val icon: Int) {
     Capture("Anotar", R.drawable.ic_add),
     Expenses("Gastos", R.drawable.ic_list),
+    Compare("Comparar", R.drawable.ic_compare),
     Settings("Ajustes", R.drawable.ic_settings),
 }
 
@@ -81,6 +90,29 @@ private fun Main(viewModel: AppViewModel) {
     val last by viewModel.lastAdded.collectAsStateWithLifecycle()
     val todayTotal by viewModel.todayTotal.collectAsStateWithLifecycle()
 
+    val personName by viewModel.personName.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    /** Avisa de lo hecho con [original] y permite dejarlo como estaba. */
+    fun offerUndo(text: String, original: Expense) {
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            val result = snackbar.showSnackbar(text, actionLabel = "Deshacer", duration = SnackbarDuration.Long)
+            if (result == SnackbarResult.ActionPerformed) viewModel.save(original)
+        }
+    }
+
+    fun delete(expense: Expense) {
+        viewModel.delete(expense)
+        offerUndo("Gasto eliminado", expense)
+    }
+
+    fun toggleArchived(expense: Expense) {
+        viewModel.save(expense.copy(archived = !expense.archived))
+        offerUndo(if (expense.archived) "Gasto recuperado" else "Archivado. Sigue contando en el mes.", expense)
+    }
+
     val background by viewModel.sync.backgroundWanted.collectAsStateWithLifecycle(initialValue = false)
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     if (background && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -95,6 +127,7 @@ private fun Main(viewModel: AppViewModel) {
     BackHandler(enabled = tab != Tab.Capture) { tab = Tab.Capture }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             NavigationBar {
                 Tab.entries.forEach { item ->
@@ -134,11 +167,20 @@ private fun Main(viewModel: AppViewModel) {
                 categories = categories,
                 currency = currency,
                 today = today,
-                authorOf = { e -> if (e.createdBy == viewModel.deviceId) null else peers.find { it.id == e.createdBy }?.name },
+                authorOf = { e ->
+                    if (e.createdBy == viewModel.deviceId) personName.takeIf { it.isNotEmpty() && peers.isNotEmpty() }
+                    else peers.find { it.id == e.createdBy }?.name
+                },
                 onMonth = viewModel::showMonth,
                 onOpen = { editingId = it.id },
+                onArchive = ::toggleArchived,
+                onDelete = ::delete,
                 modifier = modifier,
             )
+            Tab.Compare -> {
+                val previous by viewModel.previousMonthExpenses.collectAsStateWithLifecycle()
+                CompareScreen(month, expenses, previous, categories, currency, today, viewModel::showMonth, modifier)
+            }
             Tab.Settings -> SettingsScreen(viewModel, modifier)
         }
     }
@@ -151,7 +193,7 @@ private fun Main(viewModel: AppViewModel) {
             currency = currency,
             today = today,
             onSave = { viewModel.save(it); editingId = null },
-            onDelete = { viewModel.delete(editing); editingId = null },
+            onDelete = { delete(editing); editingId = null },
             onDismiss = { editingId = null },
         )
     }

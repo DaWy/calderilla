@@ -18,6 +18,19 @@ class Preferences(context: Context) {
         Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() }
             ?: Build.MODEL
 
+    private val _personName = MutableStateFlow(prefs.getString("personName", null).orEmpty())
+
+    /** Quién anota en este móvil. Vacío si no se ha definido. */
+    val personName = _personName.asStateFlow()
+
+    fun setPersonName(name: String) {
+        prefs.edit { putString("personName", name) }
+        _personName.value = name
+    }
+
+    /** Con el que nos ven los otros móviles. */
+    val publicName: String get() = personName.value.ifEmpty { deviceName }
+
     private val _currency = MutableStateFlow(prefs.getString("currency", null) ?: Money.DEFAULT_CURRENCY)
     val currency = _currency.asStateFlow()
 

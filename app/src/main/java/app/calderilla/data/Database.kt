@@ -1,6 +1,7 @@
 package app.calderilla.data
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Query
@@ -89,7 +90,11 @@ interface StampDao {
     fun latestBy(editor: String): Long
 }
 
-@Database(entities = [Expense::class, Category::class, Peer::class], version = 1)
+@Database(
+    entities = [Expense::class, Category::class, Peer::class],
+    version = 2,
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
+)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun expenses(): ExpenseDao
     abstract fun categories(): CategoryDao

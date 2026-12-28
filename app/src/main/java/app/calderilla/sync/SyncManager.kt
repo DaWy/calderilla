@@ -97,7 +97,7 @@ class SyncManager(
     private var stopping: Job? = null
     private var changed: Job? = null
 
-    private val me get() = Hello(prefs.deviceId, prefs.deviceName, prefs.currency.value, server?.localPort ?: DEFAULT_PORT)
+    private val me get() = Hello(prefs.deviceId, prefs.publicName, prefs.currency.value, server?.localPort ?: DEFAULT_PORT)
 
     @Synchronized
     fun start() {
@@ -278,6 +278,14 @@ class SyncManager(
         }
     }
 
+    /** El nombre viaja en el saludo: se marca todo como pendiente para que llegue aunque ahora no estén cerca. */
+    fun onNameChange() {
+        scope.launch(Dispatchers.IO) {
+            peers.all().forEach { prefs.forget(it.id) }
+            onLocalChange()
+        }
+    }
+
     /** Tras conceder permisos o encender Bluetooth. */
     fun refreshBluetooth() = bluetooth.refresh()
 
@@ -389,7 +397,7 @@ class SyncManager(
         val hosts = LocalNetwork.ownAddresses()
         if (hosts.isEmpty() && bluetooth.state.value != BluetoothState.On) return@withContext null
         val key = Protocol.newKey().also { pendingKey = it }
-        PairingCode(prefs.deviceId, prefs.deviceName, key, hosts, port)
+        PairingCode(prefs.deviceId, prefs.publicName, key, hosts, port)
     }
 
     fun cancelPairing() {
