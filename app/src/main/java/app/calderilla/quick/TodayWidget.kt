@@ -22,6 +22,7 @@ class TodayWidget : AppWidgetProvider() {
         val app = context.applicationContext as CalderillaApp
         app.scope.launch(Dispatchers.IO) {
             try {
+                app.repository.addDue()
                 update(app)
             } finally {
                 pending.finish()

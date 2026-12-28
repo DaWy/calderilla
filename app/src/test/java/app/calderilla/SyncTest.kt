@@ -1,11 +1,14 @@
 package app.calderilla
 
+import app.calderilla.data.Budget
 import app.calderilla.data.Category
 import app.calderilla.data.Expense
+import app.calderilla.data.Recurring
 import app.calderilla.data.Syncable
 import app.calderilla.sync.Hello
 import app.calderilla.sync.PairingCode
 import app.calderilla.sync.Protocol
+import app.calderilla.sync.SCHEMA
 import app.calderilla.sync.SyncException
 import app.calderilla.sync.SyncResult
 import app.calderilla.sync.SyncStore
@@ -27,9 +30,9 @@ import org.junit.Test
 
 /** Ejecuta el protocolo real por sockets TCP entre dos almacenes en memoria. */
 class SyncTest {
-    private class Phone(val id: String, val currency: String = "EUR") : SyncStore {
+    private class Phone(val id: String, val currency: String = "EUR", val schema: Int = SCHEMA) : SyncStore {
         val rows = linkedMapOf<String, Syncable>()
-        val hello get() = Hello(id, "Móvil $id", currency, 1)
+        val hello get() = Hello(id, "Móvil $id", currency, 1, schema)
 
         fun put(vararg items: Syncable) = items.forEach { rows[it.id] = it }
         override fun snapshot() = rows.values.toList()
@@ -124,6 +127,22 @@ class SyncTest {
         val received = b.rows.getValue("1") as Expense
         assertTrue(received.archived)
         assertFalse(received.deleted)
+    }
+
+    @Test fun `presupuestos y gastos fijos viajan entre versiones nuevas`() {
+        val a = Phone("a").apply {
+            put(Budget("cafe", 5_000, stamp = 3, editor = "a"), Recurring("r", 900, "casa", "Luz", 20_000, 2, "a", stamp = 4, editor = "a"))
+        }
+        val b = Phone("b")
+        sync(a, b)
+        assertEquals(a.rows.toSortedMap(), b.rows.toSortedMap())
+    }
+
+    @Test fun `una version antigua solo recibe lo que entiende`() {
+        fun phone() = Phone("a").apply { put(expense("1", 10, "a"), Budget("cafe", 5_000, stamp = 3, editor = "a")) }
+        val asServer = Phone("b", schema = 1).also { sync(phone(), it) }
+        val asClient = Phone("b", schema = 1).also { sync(it, phone()) }
+        listOf(asServer, asClient).forEach { assertEquals(setOf("1"), it.rows.keys) }
     }
 
     @Test fun `clave distinta no intercambia nada`() {

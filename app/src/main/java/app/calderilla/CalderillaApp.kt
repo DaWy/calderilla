@@ -37,6 +37,7 @@ class CalderillaApp : Application() {
         scope.launch { sync.backgroundWanted.collect { if (it) NearbySyncService.startIfWanted(this@CalderillaApp) } }
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
+                scope.launch(Dispatchers.IO) { repository.addDue() }
                 sync.start()
                 scope.launch { NearbySyncService.startIfWanted(this@CalderillaApp) }
             }

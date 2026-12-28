@@ -15,6 +15,11 @@ class Repository(
     private val onAnyChange: () -> Unit,
 ) : SyncStore {
     val categories = db.categories().observeAll()
+    val budgets = db.budgets().observeLive()
+    val recurring = db.recurring().observeLive()
+    val allExpenses = db.expenses().observeLive()
+
+    fun expense(id: String) = db.expenses().observe(id)
 
     fun expensesBetween(from: LocalDate, to: LocalDate) =
         db.expenses().between(from.toEpochDay(), to.toEpochDay())
@@ -37,6 +42,19 @@ class Repository(
         createdBy = deviceId,
     )
 
+    fun newRecurring(day: LocalDate) =
+        Recurring(UUID.randomUUID().toString(), 0, "", "", day.toEpochDay(), everyMonths = 1, createdBy = deviceId)
+
+    /** Anota los gastos fijos que ya tocan. Uno borrado a mano sigue en la tabla, así que no vuelve. */
+    fun addDue(today: LocalDate = LocalDate.now()) {
+        val added = db.runInTransaction<Int> {
+            db.recurring().live().flatMap { it.dueUpTo(today) }
+                .filter { db.expenses().find(it.id) == null }
+                .onEach(db.expenses()::put).size
+        }
+        if (added > 0) onAnyChange()
+    }
+
     suspend fun save(item: Syncable) = saveAll(listOf(item))
 
     suspend fun saveAll(items: List<Syncable>) {
@@ -45,13 +63,18 @@ class Repository(
                 // Nunca por debajo de lo ya visto: una edición posterior gana aunque el reloj vaya atrasado.
                 var stamp = maxOf(System.currentTimeMillis(), db.stamps().latest() + 1)
                 items.forEach { item ->
-                    when (item) {
-                        is Expense -> db.expenses().put(item.copy(stamp = stamp, editor = deviceId))
-                        is Category -> db.categories().put(item.copy(stamp = stamp, editor = deviceId))
-                    }
+                    put(
+                        when (item) {
+                            is Expense -> item.copy(stamp = stamp, editor = deviceId)
+                            is Category -> item.copy(stamp = stamp, editor = deviceId)
+                            is Budget -> item.copy(stamp = stamp, editor = deviceId)
+                            is Recurring -> item.copy(stamp = stamp, editor = deviceId)
+                        },
+                    )
                     stamp++
                 }
             }
+            if (items.any { it is Recurring }) addDue()
         }
         onAnyChange()
         onLocalChange()
@@ -63,7 +86,7 @@ class Repository(
     }
 
     override fun snapshot(): List<Syncable> = db.runInTransaction<List<Syncable>> {
-        db.categories().all() + db.expenses().all()
+        db.categories().all() + db.expenses().all() + db.budgets().all() + db.recurring().all()
     }
 
     override fun merge(incoming: List<Syncable>): Int {
@@ -72,20 +95,27 @@ class Repository(
                 val current = when (item) {
                     is Expense -> db.expenses().find(item.id)
                     is Category -> db.categories().find(item.id)
+                    is Budget -> db.budgets().find(item.id)
+                    is Recurring -> db.recurring().find(item.id)
                 }
                 val wins = current == null || item.version > current.version
-                if (wins) {
-                    when (item) {
-                        is Expense -> db.expenses().put(item)
-                        is Category -> db.categories().put(item)
-                    }
-                }
+                if (wins) put(item)
                 wins
             }
         }
         if (applied > 0) onAnyChange()
+        if (incoming.any { it is Recurring }) addDue()
         return applied
     }
+
+    private fun put(item: Syncable) = when (item) {
+        is Expense -> db.expenses().put(item)
+        is Category -> db.categories().put(item)
+        is Budget -> db.budgets().put(item)
+        is Recurring -> db.recurring().put(item)
+    }
+
+    fun hasExpenses(): Boolean = db.expenses().allLive().isNotEmpty()
 }
 
 object Csv {

@@ -54,6 +54,7 @@ import app.calderilla.data.AmountEntry
 import app.calderilla.data.Category
 import app.calderilla.data.Expense
 import app.calderilla.data.Money
+import app.calderilla.data.isRecurring
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -65,6 +66,8 @@ fun ExpensesScreen(
     month: YearMonth,
     expenses: List<Expense>,
     categories: List<Category>,
+    /** Límite mensual por categoría. */
+    budgets: Map<String, Long>,
     currency: String,
     today: LocalDate,
     /** Quién anotó el gasto, si hay que distinguirlo. */
@@ -73,13 +76,16 @@ fun ExpensesScreen(
     onOpen: (Expense) -> Unit,
     onArchive: (Expense) -> Unit,
     onDelete: (Expense) -> Unit,
+    onSearch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val byId = remember(categories) { categories.associateBy { it.id } }
     var filter by rememberSaveable(month) { mutableStateOf<String?>(null) }
-    val totals = remember(expenses) {
-        expenses.groupBy { it.categoryId }.mapValues { (_, list) -> list.sumOf { it.amount } }
-            .entries.sortedByDescending { it.value }
+    // Una categoría con presupuesto se ve aunque aún no se haya gastado nada en ella.
+    val totals = remember(expenses, budgets, byId) {
+        val spent = expenses.groupBy { it.categoryId }.mapValues { (_, list) -> list.sumOf { it.amount } }
+        val untouched = budgets.keys.filter { it !in spent && byId[it]?.deleted == false }.associateWith { 0L }
+        (spent + untouched).entries.sortedByDescending { it.value }
     }
     var showArchived by rememberSaveable(month) { mutableStateOf(false) }
     var openRow by remember(month) { mutableStateOf<String?>(null) }
@@ -95,7 +101,11 @@ fun ExpensesScreen(
 
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
         item("mes") {
-            MonthHeader(month, Money.format(expenses.sumOf { it.amount }, currency), today, onMonth)
+            MonthHeader(month, Money.format(expenses.sumOf { it.amount }, currency), today, onMonth) {
+                IconButton(onClick = onSearch) {
+                    Icon(painterResource(R.drawable.ic_search), contentDescription = "Buscar en todos los meses")
+                }
+            }
         }
         if (expenses.isEmpty()) {
             item("vacio") {
@@ -112,7 +122,9 @@ fun ExpensesScreen(
             CategoryTotal(
                 category = byId[id],
                 total = Money.format(total, currency),
-                share = total.toFloat() / totals.first().value,
+                budget = budgets[id]?.let { budgetLabel(total, it, currency) },
+                exceeded = budgets[id]?.let { total > it } == true,
+                share = total.toFloat() / totals.first().value.coerceAtLeast(1),
                 selected = filter == id,
                 dimmed = filter != null && filter != id,
                 onClick = { filter = if (filter == id) null else id },
@@ -133,31 +145,11 @@ fun ExpensesScreen(
                 }
             }
             items(list, key = { it.id }) { expense ->
-                val actions = listOf(
-                    SwipeAction(
-                        "Editar", R.drawable.ic_edit,
-                        MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer,
-                    ) { onOpen(expense) },
-                    SwipeAction(
-                        if (expense.archived) "Recuperar" else "Archivar", R.drawable.ic_archive,
-                        MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer,
-                    ) { onArchive(expense) },
-                    SwipeAction(
-                        "Eliminar", R.drawable.ic_delete,
-                        MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer,
-                    ) { onDelete(expense) },
+                SwipeableExpense(
+                    expense, byId[expense.categoryId], currency, authorOf(expense),
+                    openRow = openRow, onOpenRow = { openRow = it },
+                    onOpen = onOpen, onArchive = onArchive, onDelete = onDelete,
                 )
-                SwipeRow(
-                    actions = actions,
-                    open = openRow == expense.id,
-                    onOpenChange = { open -> if (open) openRow = expense.id else if (openRow == expense.id) openRow = null },
-                ) { accessible ->
-                    ExpenseRow(
-                        expense, byId[expense.categoryId], currency, authorOf(expense),
-                        onClick = { if (openRow != null) openRow = null else onOpen(expense) },
-                        modifier = accessible,
-                    )
-                }
             }
         }
         if (archived > 0) {
@@ -170,8 +162,53 @@ fun ExpensesScreen(
     }
 }
 
+/** Un gasto con sus acciones al deslizar. [openRow] es la fila abierta de la lista: solo puede haber una. */
 @Composable
-fun MonthHeader(month: YearMonth, total: String, today: LocalDate, onMonth: (YearMonth) -> Unit) {
+fun SwipeableExpense(
+    expense: Expense,
+    category: Category?,
+    currency: String,
+    author: String?,
+    openRow: String?,
+    onOpenRow: (String?) -> Unit,
+    onOpen: (Expense) -> Unit,
+    onArchive: (Expense) -> Unit,
+    onDelete: (Expense) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val actions = listOf(
+        SwipeAction("Editar", R.drawable.ic_edit, colors.secondaryContainer, colors.onSecondaryContainer) { onOpen(expense) },
+        SwipeAction(
+            if (expense.archived) "Recuperar" else "Archivar", R.drawable.ic_archive,
+            colors.tertiaryContainer, colors.onTertiaryContainer,
+        ) { onArchive(expense) },
+        SwipeAction("Eliminar", R.drawable.ic_delete, colors.errorContainer, colors.onErrorContainer) { onDelete(expense) },
+    )
+    SwipeRow(
+        actions = actions,
+        open = openRow == expense.id,
+        onOpenChange = { open -> if (open) onOpenRow(expense.id) else if (openRow == expense.id) onOpenRow(null) },
+    ) { accessible ->
+        ExpenseRow(
+            expense, category, currency, author,
+            onClick = { if (openRow != null) onOpenRow(null) else onOpen(expense) },
+            modifier = accessible,
+        )
+    }
+}
+
+fun budgetLabel(spent: Long, budget: Long, currency: String): String =
+    if (spent > budget) "${Money.format(spent - budget, currency)} por encima de ${Money.format(budget, currency)}"
+    else "Quedan ${Money.format(budget - spent, currency)} de ${Money.format(budget, currency)}"
+
+@Composable
+fun MonthHeader(
+    month: YearMonth,
+    total: String,
+    today: LocalDate,
+    onMonth: (YearMonth) -> Unit,
+    action: @Composable () -> Unit = {},
+) {
     Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { onMonth(month.minusMonths(1)) }) {
@@ -187,7 +224,15 @@ fun MonthHeader(month: YearMonth, total: String, today: LocalDate, onMonth: (Yea
                 Icon(painterResource(R.drawable.ic_next), contentDescription = "Mes siguiente")
             }
         }
-        Text(total, style = MaterialTheme.typography.displaySmall.tabular)
+        Box(Modifier.fillMaxWidth()) {
+            Text(
+                total,
+                style = MaterialTheme.typography.displaySmall.tabular,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 48.dp),
+            )
+            Box(Modifier.align(Alignment.CenterEnd)) { action() }
+        }
     }
 }
 
@@ -195,6 +240,8 @@ fun MonthHeader(month: YearMonth, total: String, today: LocalDate, onMonth: (Yea
 private fun CategoryTotal(
     category: Category?,
     total: String,
+    budget: String?,
+    exceeded: Boolean,
     share: Float,
     selected: Boolean,
     dimmed: Boolean,
@@ -221,6 +268,13 @@ private fun CategoryTotal(
                 .height(6.dp)
                 .background(color.copy(alpha = if (dimmed) 0.35f else 1f), CircleShape),
         )
+        if (budget != null) {
+            Text(
+                budget,
+                style = MaterialTheme.typography.bodySmall.tabular,
+                color = if (exceeded) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -250,6 +304,7 @@ fun ExpenseRow(
             val details = listOfNotNull(
                 category?.name.takeIf { expense.note.isNotEmpty() },
                 author?.let { "por $it" },
+                "fijo".takeIf { expense.isRecurring },
                 "archivado".takeIf { expense.archived },
             )
             if (details.isNotEmpty()) {
@@ -266,7 +321,7 @@ fun ExpenseRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditExpenseSheet(
     expense: Expense,
@@ -289,32 +344,10 @@ fun EditExpenseSheet(
             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            OutlinedTextField(
-                value = amount,
-                onValueChange = { amount = it },
-                label = { Text("Importe") },
-                isError = parsed == null,
-                supportingText = if (parsed == null) ({ Text("Escribe un importe, por ejemplo ${AmountEntry("12,50").localized(currency)}") }) else null,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                categories.filter { !it.deleted || it.id == expense.categoryId }.forEach { category ->
-                    FilterChip(
-                        selected = category.id == categoryId,
-                        onClick = { categoryId = category.id },
-                        label = { Text("${category.emoji} ${category.name}") },
-                    )
-                }
-            }
-            OutlinedTextField(
-                value = note,
-                onValueChange = { note = it.take(MAX_NOTE) },
-                label = { Text("Nota") },
-                keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+            ExpenseFields(
+                amount, { amount = it }, invalid = parsed == null,
+                categories.filter { !it.deleted || it.id == expense.categoryId }, categoryId, { categoryId = it },
+                note, { note = it }, currency,
             )
             OutlinedButton(onClick = { picking = true }) { Text(dayLabel(LocalDate.ofEpochDay(day), today)) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -330,3 +363,48 @@ fun EditExpenseSheet(
     }
     if (picking) DayPicker(LocalDate.ofEpochDay(day), onPick = { day = it.toEpochDay() }, onDismiss = { picking = false })
 }
+
+/** Importe, categoría y nota: lo común a un gasto y a un gasto fijo. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ExpenseFields(
+    amount: String,
+    onAmount: (String) -> Unit,
+    invalid: Boolean,
+    categories: List<Category>,
+    categoryId: String,
+    onCategory: (String) -> Unit,
+    note: String,
+    onNote: (String) -> Unit,
+    currency: String,
+) {
+    OutlinedTextField(
+        value = amount,
+        onValueChange = onAmount,
+        label = { Text("Importe") },
+        isError = invalid,
+        supportingText = if (invalid) ({ Text(amountHint(currency)) }) else null,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        categories.forEach { category ->
+            FilterChip(
+                selected = category.id == categoryId,
+                onClick = { onCategory(category.id) },
+                label = { Text("${category.emoji} ${category.name}") },
+            )
+        }
+    }
+    OutlinedTextField(
+        value = note,
+        onValueChange = { onNote(it.take(MAX_NOTE)) },
+        label = { Text("Nota") },
+        keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+fun amountHint(currency: String) = "Escribe un importe, por ejemplo ${AmountEntry("12,50").localized(currency)}"

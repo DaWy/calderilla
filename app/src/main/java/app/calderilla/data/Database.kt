@@ -24,6 +24,12 @@ interface ExpenseDao {
     @Query("SELECT * FROM expense WHERE deleted = 0 ORDER BY day, createdAt")
     fun allLive(): List<Expense>
 
+    @Query("SELECT * FROM expense WHERE deleted = 0 ORDER BY day DESC, createdAt DESC")
+    fun observeLive(): Flow<List<Expense>>
+
+    @Query("SELECT * FROM expense WHERE id = :id AND deleted = 0")
+    fun observe(id: String): Flow<Expense?>
+
     @Query("SELECT * FROM expense")
     fun all(): List<Expense>
 
@@ -53,6 +59,39 @@ interface CategoryDao {
 }
 
 @Dao
+interface BudgetDao {
+    @Query("SELECT * FROM budget WHERE deleted = 0")
+    fun observeLive(): Flow<List<Budget>>
+
+    @Query("SELECT * FROM budget")
+    fun all(): List<Budget>
+
+    @Query("SELECT * FROM budget WHERE id = :id")
+    fun find(id: String): Budget?
+
+    @Upsert
+    fun put(budget: Budget)
+}
+
+@Dao
+interface RecurringDao {
+    @Query("SELECT * FROM recurring WHERE deleted = 0 ORDER BY note, id")
+    fun observeLive(): Flow<List<Recurring>>
+
+    @Query("SELECT * FROM recurring WHERE deleted = 0")
+    fun live(): List<Recurring>
+
+    @Query("SELECT * FROM recurring")
+    fun all(): List<Recurring>
+
+    @Query("SELECT * FROM recurring WHERE id = :id")
+    fun find(id: String): Recurring?
+
+    @Upsert
+    fun put(recurring: Recurring)
+}
+
+@Dao
 interface PeerDao {
     @Query("SELECT * FROM peer ORDER BY name")
     fun observeAll(): Flow<List<Peer>>
@@ -79,25 +118,32 @@ interface PeerDao {
 
 @Dao
 interface StampDao {
-    @Query("SELECT MAX((SELECT COALESCE(MAX(stamp), 0) FROM expense), (SELECT COALESCE(MAX(stamp), 0) FROM category))")
+    @Query(
+        "SELECT MAX((SELECT COALESCE(MAX(stamp), 0) FROM expense), (SELECT COALESCE(MAX(stamp), 0) FROM category), " +
+            "(SELECT COALESCE(MAX(stamp), 0) FROM budget), (SELECT COALESCE(MAX(stamp), 0) FROM recurring))",
+    )
     fun latest(): Long
 
     /** Última edición hecha en este móvil, para saber si queda algo por enviar. */
     @Query(
         "SELECT MAX((SELECT COALESCE(MAX(stamp), 0) FROM expense WHERE editor = :editor), " +
-            "(SELECT COALESCE(MAX(stamp), 0) FROM category WHERE editor = :editor))",
+            "(SELECT COALESCE(MAX(stamp), 0) FROM category WHERE editor = :editor), " +
+            "(SELECT COALESCE(MAX(stamp), 0) FROM budget WHERE editor = :editor), " +
+            "(SELECT COALESCE(MAX(stamp), 0) FROM recurring WHERE editor = :editor))",
     )
     fun latestBy(editor: String): Long
 }
 
 @Database(
-    entities = [Expense::class, Category::class, Peer::class],
-    version = 2,
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    entities = [Expense::class, Category::class, Budget::class, Recurring::class, Peer::class],
+    version = 3,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun expenses(): ExpenseDao
     abstract fun categories(): CategoryDao
+    abstract fun budgets(): BudgetDao
+    abstract fun recurring(): RecurringDao
     abstract fun peers(): PeerDao
     abstract fun stamps(): StampDao
 

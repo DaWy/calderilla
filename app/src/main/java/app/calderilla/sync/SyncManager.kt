@@ -278,8 +278,8 @@ class SyncManager(
         }
     }
 
-    /** El nombre viaja en el saludo: se marca todo como pendiente para que llegue aunque ahora no estén cerca. */
-    fun onNameChange() {
+    /** Marca todo como pendiente. Sirve también para el nombre, que viaja en el saludo aunque no haya gastos nuevos. */
+    fun resendAll() {
         scope.launch(Dispatchers.IO) {
             peers.all().forEach { prefs.forget(it.id) }
             onLocalChange()

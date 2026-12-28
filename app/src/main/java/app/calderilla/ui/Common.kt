@@ -13,6 +13,7 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -74,8 +75,15 @@ fun String.capitalized() = replaceFirstChar { it.titlecase(spanish) }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DayPicker(day: LocalDate, onPick: (LocalDate) -> Unit, onDismiss: () -> Unit) {
-    val state = rememberDatePickerState(day.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+fun DayPicker(day: LocalDate, from: LocalDate? = null, onPick: (LocalDate) -> Unit, onDismiss: () -> Unit) {
+    fun millis(date: LocalDate) = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    val selectable = remember(from) {
+        object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long) = from == null || utcTimeMillis >= millis(from)
+            override fun isSelectableYear(year: Int) = from == null || year >= from.year
+        }
+    }
+    val state = rememberDatePickerState(millis(day), selectableDates = selectable)
     DatePickerDialog(
         onDismissRequest = onDismiss,
         confirmButton = {

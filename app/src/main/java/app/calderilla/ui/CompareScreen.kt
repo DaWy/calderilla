@@ -1,6 +1,7 @@
 package app.calderilla.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,14 +17,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.calderilla.data.Category
 import app.calderilla.data.CategoryChange
 import app.calderilla.data.Comparison
@@ -34,6 +40,7 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.Flow
 
 /** Cuánto se lleva cada categoría y cómo cambia respecto al mes anterior. */
 @Composable
@@ -45,12 +52,14 @@ fun CompareScreen(
     currency: String,
     today: LocalDate,
     onMonth: (YearMonth) -> Unit,
+    yearUntil: (YearMonth) -> Flow<List<Expense>>,
     modifier: Modifier = Modifier,
 ) {
     val byId = remember(categories) { categories.associateBy { it.id } }
     val comparison = remember(month, today, expenses, previousExpenses) {
         Comparison.of(month, today, expenses, previousExpenses)
     }
+    var showing by rememberSaveable { mutableStateOf<String?>(null) }
     val currentName = monthName(month)
     val previousName = monthName(month.minusMonths(1))
     val period = previousName + comparison.upToDay?.let { " hasta el día $it" }.orEmpty()
@@ -81,8 +90,14 @@ fun CompareScreen(
                 longest = longest,
                 currentName = currentName,
                 previousName = previousName,
+                onClick = { showing = change.categoryId },
             )
         }
+    }
+
+    showing?.let { id ->
+        val year by remember(month) { yearUntil(month) }.collectAsStateWithLifecycle(emptyList())
+        HistorySheet(id, byId[id], month, year, currency, today, onDismiss = { showing = null })
     }
 }
 
@@ -95,9 +110,11 @@ private fun CategoryComparison(
     longest: Long,
     currentName: String,
     previousName: String,
+    onClick: () -> Unit,
 ) {
     Column(
-        Modifier.fillMaxWidth().padding(vertical = 12.dp).semantics(mergeDescendants = true) {},
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .clickable(onClickLabel = "Ver los últimos meses", onClick = onClick).padding(horizontal = 8.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

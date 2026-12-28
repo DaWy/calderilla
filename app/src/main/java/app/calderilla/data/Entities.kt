@@ -54,6 +54,33 @@ data class Category(
     override val editor: String = "",
 ) : Syncable
 
+/** Límite mensual de una categoría. Va en su propia tabla para que editar la categoría no lo pise. */
+@Entity(tableName = "budget")
+data class Budget(
+    /** El de la categoría. */
+    @PrimaryKey override val id: String,
+    val amount: Long,
+    override val deleted: Boolean = false,
+    override val stamp: Long = 0,
+    override val editor: String = "",
+) : Syncable
+
+/** Gasto que se anota solo cada [everyMonths] meses. */
+@Entity(tableName = "recurring")
+data class Recurring(
+    @PrimaryKey override val id: String,
+    val amount: Long,
+    val categoryId: String,
+    val note: String,
+    /** Primer día en que se anota (LocalDate.toEpochDay); los demás se cuentan desde él. */
+    val start: Long,
+    val everyMonths: Int,
+    val createdBy: String,
+    override val deleted: Boolean = false,
+    override val stamp: Long = 0,
+    override val editor: String = "",
+) : Syncable
+
 /** Móvil vinculado. No se sincroniza: cada móvil guarda sus propios vínculos. */
 @Entity(tableName = "peer")
 data class Peer(

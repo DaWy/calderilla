@@ -12,6 +12,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -39,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -51,8 +53,12 @@ import app.calderilla.ui.CaptureScreen
 import app.calderilla.ui.CompareScreen
 import app.calderilla.ui.EditExpenseSheet
 import app.calderilla.ui.ExpensesScreen
+import app.calderilla.ui.SearchScreen
 import app.calderilla.ui.SettingsScreen
+import app.calderilla.ui.budgetLabel
 import app.calderilla.ui.tabular
+import java.time.LocalDate
+import java.time.YearMonth
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -80,6 +86,7 @@ private enum class Tab(val label: String, val icon: Int) {
 @Composable
 private fun Main(viewModel: AppViewModel) {
     var tab by rememberSaveable { mutableStateOf(Tab.Capture) }
+    var searching by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     val today by viewModel.today.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
@@ -90,6 +97,9 @@ private fun Main(viewModel: AppViewModel) {
     val last by viewModel.lastAdded.collectAsStateWithLifecycle()
     val todayTotal by viewModel.todayTotal.collectAsStateWithLifecycle()
 
+    val budgetList by viewModel.budgets.collectAsStateWithLifecycle()
+    val budgets = remember(budgetList) { budgetList.associate { it.id to it.amount } }
+    val spent by viewModel.spentThisMonth.collectAsStateWithLifecycle()
     val personName by viewModel.personName.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -112,6 +122,10 @@ private fun Main(viewModel: AppViewModel) {
         viewModel.save(expense.copy(archived = !expense.archived))
         offerUndo(if (expense.archived) "Gasto recuperado" else "Archivado. Sigue contando en el mes.", expense)
     }
+
+    fun authorOf(e: Expense): String? =
+        if (e.createdBy == viewModel.deviceId) personName.takeIf { it.isNotEmpty() && peers.isNotEmpty() }
+        else peers.find { it.id == e.createdBy }?.name ?: viewModel.restoredAuthor(e.createdBy)
 
     val background by viewModel.sync.backgroundWanted.collectAsStateWithLifecycle(initialValue = false)
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -157,8 +171,27 @@ private fun Main(viewModel: AppViewModel) {
                         val name = categories.find { it.id == e.categoryId }?.name.orEmpty()
                         "${Money.format(e.amount, currency)} en $name"
                     },
+                    budget = last?.takeIf { YearMonth.from(LocalDate.ofEpochDay(it.day)) == YearMonth.from(today) }?.let { e ->
+                        budgets[e.categoryId]?.let { budgetLabel(spent[e.categoryId] ?: 0, it, currency) }
+                    },
                     onEdit = { editingId = it.id },
                     onUndo = viewModel::undoLast,
+                )
+            }
+            Tab.Expenses if searching -> {
+                val all by viewModel.allExpenses.collectAsStateWithLifecycle()
+                BackHandler { searching = false }
+                SearchScreen(
+                    expenses = all,
+                    categories = categories,
+                    currency = currency,
+                    today = today,
+                    authorOf = ::authorOf,
+                    onOpen = { editingId = it.id },
+                    onArchive = ::toggleArchived,
+                    onDelete = ::delete,
+                    onClose = { searching = false },
+                    modifier = modifier,
                 )
             }
             Tab.Expenses -> ExpensesScreen(
@@ -167,26 +200,26 @@ private fun Main(viewModel: AppViewModel) {
                 categories = categories,
                 currency = currency,
                 today = today,
-                authorOf = { e ->
-                    if (e.createdBy == viewModel.deviceId) personName.takeIf { it.isNotEmpty() && peers.isNotEmpty() }
-                    else peers.find { it.id == e.createdBy }?.name
-                },
+                budgets = budgets,
+                authorOf = ::authorOf,
                 onMonth = viewModel::showMonth,
                 onOpen = { editingId = it.id },
                 onArchive = ::toggleArchived,
                 onDelete = ::delete,
+                onSearch = { searching = true },
                 modifier = modifier,
             )
             Tab.Compare -> {
                 val previous by viewModel.previousMonthExpenses.collectAsStateWithLifecycle()
-                CompareScreen(month, expenses, previous, categories, currency, today, viewModel::showMonth, modifier)
+                CompareScreen(month, expenses, previous, categories, currency, today, viewModel::showMonth, viewModel::yearUntil, modifier)
             }
             Tab.Settings -> SettingsScreen(viewModel, modifier)
         }
     }
 
-    val editing = expenses.find { it.id == editingId } ?: last?.takeIf { it.id == editingId }
-    if (editing != null) {
+    val found by remember(editingId) { viewModel.expense(editingId) }.collectAsStateWithLifecycle(null)
+    val editing = found
+    if (editing != null && editing.id == editingId) {
         EditExpenseSheet(
             expense = editing,
             categories = categories,
@@ -201,7 +234,15 @@ private fun Main(viewModel: AppViewModel) {
 
 /** Total de hoy y, tras anotar, la confirmación con opción de deshacer o corregir. */
 @Composable
-private fun TodayHeader(total: String, last: Expense?, lastLabel: String?, onEdit: (Expense) -> Unit, onUndo: () -> Unit) {
+private fun TodayHeader(
+    total: String,
+    last: Expense?,
+    lastLabel: String?,
+    /** Lo que queda del presupuesto de esa categoría, si lo tiene. */
+    budget: String?,
+    onEdit: (Expense) -> Unit,
+    onUndo: () -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -210,7 +251,10 @@ private fun TodayHeader(total: String, last: Expense?, lastLabel: String?, onEdi
         Text("Hoy $total", style = MaterialTheme.typography.titleMedium.tabular)
         if (last != null && lastLabel != null) {
             TextButton(onClick = { onEdit(last) }, Modifier.weight(1f)) {
-                Text(lastLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(lastLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (budget != null) Text(budget, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                }
             }
             TextButton(onClick = onUndo) { Text("Deshacer") }
         }

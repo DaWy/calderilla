@@ -54,10 +54,23 @@ class Preferences(context: Context) {
         get() = prefs.getBoolean("askedNotifications", false)
         set(value) = prefs.edit { putBoolean("askedNotifications", value) }
 
+    /** Nombres de quienes anotaron gastos recuperados de una copia; sus móviles pueden no estar vinculados. */
+    fun knownAuthors(): Map<String, String> =
+        prefs.all.filterKeys { it.startsWith(AUTHOR) }.entries.associate { it.key.removePrefix(AUTHOR) to it.value.toString() }
+
+    fun author(id: String): String? = prefs.getString(AUTHOR + id, null)
+
+    fun rememberAuthors(names: Map<String, String>) =
+        prefs.edit { names.forEach { (id, name) -> if (id != deviceId) putString(AUTHOR + id, name) } }
+
     /** Última edición propia que ese móvil ya tiene. */
     fun sentTo(peerId: String): Long = prefs.getLong("sent-$peerId", 0)
 
     fun setSentTo(peerId: String, stamp: Long) = prefs.edit { putLong("sent-$peerId", stamp) }
 
     fun forget(peerId: String) = prefs.edit { remove("sent-$peerId") }
+
+    private companion object {
+        const val AUTHOR = "author-"
+    }
 }

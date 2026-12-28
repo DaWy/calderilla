@@ -5,9 +5,13 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.calderilla.CalderillaApp
+import app.calderilla.data.Backup
+import app.calderilla.data.Budget
 import app.calderilla.data.Category
 import app.calderilla.data.Expense
 import app.calderilla.data.Peer
+import app.calderilla.data.Recurring
+import java.io.IOException
 import java.time.LocalDate
 import java.time.YearMonth
 import java.util.UUID
@@ -18,7 +22,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -49,6 +56,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val previous = it.minusMonths(1)
         repo.expensesBetween(previous.atDay(1), previous.atEndOfMonth())
     }.state(emptyList())
+
+    val budgets: StateFlow<List<Budget>> = repo.budgets.state(emptyList())
+    val recurring: StateFlow<List<Recurring>> = repo.recurring.state(emptyList())
+    val allExpenses: StateFlow<List<Expense>> = repo.allExpenses.state(emptyList())
+
+    /** Gastado en cada categoría en el mes de hoy, sea cual sea el mes que se esté mirando. */
+    val spentThisMonth: StateFlow<Map<String, Long>> = _today.map { YearMonth.from(it) }.distinctUntilChanged()
+        .flatMapLatest { repo.expensesBetween(it.atDay(1), it.atEndOfMonth()) }
+        .map { list -> list.groupBy { it.categoryId }.mapValues { (_, own) -> own.sumOf { it.amount } } }
+        .state(emptyMap())
+
+    fun expense(id: String?): Flow<Expense?> = if (id == null) flowOf(null) else repo.expense(id)
+
+    /** Los doce meses que acaban en [until]. */
+    fun yearUntil(until: YearMonth): Flow<List<Expense>> =
+        repo.expensesBetween(until.minusMonths(11).atDay(1), until.atEndOfMonth())
+
+    /** Autor de un gasto recuperado de una copia. */
+    fun restoredAuthor(id: String): String? = app.prefs.author(id)
 
     private val _lastAdded = MutableStateFlow<Expense?>(null)
     val lastAdded = _lastAdded.asStateFlow()
@@ -86,6 +112,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         app.scope.launch { repo.save(category) }
     }
 
+    /** Con [amount] nulo, la categoría deja de tener presupuesto. */
+    fun setBudget(categoryId: String, amount: Long?) {
+        val current = budgets.value.find { it.id == categoryId }
+        if (current?.amount == amount) return
+        val next = if (amount != null) Budget(categoryId, amount) else current?.copy(deleted = true)
+        if (next != null) app.scope.launch { repo.save(next) }
+    }
+
+    fun newRecurring(): Recurring = repo.newRecurring(_today.value)
+
+    fun saveRecurring(recurring: Recurring) {
+        app.scope.launch { repo.save(recurring) }
+    }
+
     fun newCategory(): Category {
         val position = (categories.value.maxOfOrNull { it.position } ?: -1) + 1
         return Category(UUID.randomUUID().toString(), "", "", color = position, position = position)
@@ -109,7 +149,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun setPersonName(name: String) {
         if (name == personName.value) return
         app.prefs.setPersonName(name)
-        sync.onNameChange()
+        sync.resendAll()
     }
 
     fun setCurrency(code: String) = app.prefs.setCurrency(code)
@@ -119,6 +159,42 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val csv = repo.exportCsv(currency.value)
             checkNotNull(app.contentResolver.openOutputStream(uri, "wt")).use { it.write(csv.toByteArray()) }
         }.isSuccess
+    }
+
+    suspend fun backUp(uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val prefs = app.prefs
+            val names = prefs.knownAuthors() + app.database.peers().all().associate { it.id to it.name } +
+                (prefs.deviceId to prefs.publicName)
+            val backup = Backup(prefs.currency.value, prefs.personName.value, names, repo.snapshot())
+            checkNotNull(app.contentResolver.openOutputStream(uri, "wt")).use { it.write(backup.encode().toByteArray()) }
+        }.isSuccess
+    }
+
+    /** Une la copia con lo que haya: nunca pisa algo más reciente. Devuelve el mensaje para el usuario. */
+    suspend fun restore(uri: Uri): String = withContext(Dispatchers.IO) {
+        try {
+            val text = app.contentResolver.openInputStream(uri)?.use { String(it.readBytes()) }
+                ?: return@withContext "No se pudo leer el archivo."
+            val backup = Backup.decode(text)
+            val prefs = app.prefs
+            if (backup.currency != prefs.currency.value) {
+                if (repo.hasExpenses()) {
+                    return@withContext "La copia está en ${backup.currency} y este móvil usa ${prefs.currency.value}. " +
+                        "Elige la misma moneda en Ajustes y vuelve a intentarlo."
+                }
+                prefs.setCurrency(backup.currency)
+            }
+            prefs.rememberAuthors(backup.authors)
+            if (prefs.personName.value.isEmpty()) prefs.setPersonName(backup.personName)
+            val changed = repo.merge(backup.rows)
+            sync.resendAll()
+            if (changed > 0) "Copia restaurada." else "Todo lo de esa copia ya estaba en este móvil."
+        } catch (e: IOException) {
+            e.message ?: "No se pudo leer el archivo."
+        } catch (_: SecurityException) {
+            "No se pudo leer el archivo."
+        }
     }
 
     private fun <T> Flow<T>.state(initial: T) = stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)

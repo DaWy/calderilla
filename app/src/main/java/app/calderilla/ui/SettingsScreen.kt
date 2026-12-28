@@ -70,14 +70,19 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import app.calderilla.R
+import app.calderilla.data.AmountEntry
 import app.calderilla.data.Category
+import app.calderilla.data.Money
 import app.calderilla.data.Peer
+import app.calderilla.data.Recurring
+import app.calderilla.data.nextAfter
 import app.calderilla.quick.QuickAddTile
 import app.calderilla.quick.TodayWidget
 import app.calderilla.sync.BluetoothLink
@@ -107,6 +112,10 @@ fun SettingsScreen(viewModel: AppViewModel, modifier: Modifier = Modifier) {
     val currency by viewModel.currency.collectAsStateWithLifecycle()
 
     val personName by viewModel.personName.collectAsStateWithLifecycle()
+    val today by viewModel.today.collectAsStateWithLifecycle()
+    val budgets by viewModel.budgets.collectAsStateWithLifecycle()
+    val recurring by viewModel.recurring.collectAsStateWithLifecycle()
+    var editingRecurring by remember { mutableStateOf<Recurring?>(null) }
     var naming by rememberSaveable { mutableStateOf(false) }
 
     var showingCode by rememberSaveable { mutableStateOf(false) }
@@ -159,6 +168,16 @@ fun SettingsScreen(viewModel: AppViewModel, modifier: Modifier = Modifier) {
             val text = if (viewModel.export(uri)) "Gastos exportados" else "No se pudo escribir el archivo"
             Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
         }
+    }
+
+    val backUp = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) scope.launch {
+            message = if (viewModel.backUp(uri)) "Copia guardada. Consérvala fuera de este móvil: el archivo no va cifrado."
+            else "No se pudo escribir el archivo."
+        }
+    }
+    val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch { message = viewModel.restore(uri) }
     }
 
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
@@ -231,6 +250,9 @@ fun SettingsScreen(viewModel: AppViewModel, modifier: Modifier = Modifier) {
         categories.forEachIndexed { index, category ->
             ListItem(
                 headlineContent = { Text(category.name) },
+                supportingContent = budgets.find { it.id == category.id }?.let { budget ->
+                    { Text("${Money.format(budget.amount, currency)} al mes") }
+                },
                 leadingContent = { Coin(category, 40.dp) },
                 trailingContent = {
                     if (index > 0) {
@@ -244,6 +266,29 @@ fun SettingsScreen(viewModel: AppViewModel, modifier: Modifier = Modifier) {
         }
         TextButton(onClick = { editing = viewModel.newCategory() }, Modifier.padding(horizontal = 8.dp)) {
             Text("Añadir categoría")
+        }
+
+        SectionTitle("Gastos fijos")
+        if (recurring.isEmpty()) {
+            Text(
+                "Alquiler, suscripciones, seguros: se anotan solos el día que toca.",
+                Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        recurring.forEach { item ->
+            val category = allCategories.find { it.id == item.categoryId }
+            ListItem(
+                headlineContent = { Text(item.note.ifEmpty { category?.name ?: "Sin categoría" }) },
+                supportingContent = { Text("${intervalLabel(item.everyMonths)}. Próximo: ${dayLabel(item.nextAfter(today), today)}") },
+                leadingContent = { Coin(category, 40.dp) },
+                trailingContent = { Text(Money.format(item.amount, currency), style = MaterialTheme.typography.bodyLarge.tabular) },
+                modifier = Modifier.clickable(onClickLabel = "Editar") { editingRecurring = item },
+            )
+        }
+        TextButton(onClick = { editingRecurring = viewModel.newRecurring() }, Modifier.padding(horizontal = 8.dp)) {
+            Text("Añadir gasto fijo")
         }
 
         SectionTitle("Anotar sin abrir la app")
@@ -287,6 +332,16 @@ fun SettingsScreen(viewModel: AppViewModel, modifier: Modifier = Modifier) {
             supportingContent = { Text("Guarda una hoja de cálculo (CSV) en este móvil") },
             modifier = Modifier.clickable { exporter.launch("gastos-${LocalDate.now()}.csv") },
         )
+        ListItem(
+            headlineContent = { Text("Guardar copia de seguridad") },
+            supportingContent = { Text("Un archivo con todo lo anotado, para no perderlo con el móvil") },
+            modifier = Modifier.clickable { backUp.launch("calderilla-${LocalDate.now()}.json") },
+        )
+        ListItem(
+            headlineContent = { Text("Restaurar una copia") },
+            supportingContent = { Text("Añade lo que falte sin pisar cambios más recientes. En un móvil nuevo hay que volver a vincular.") },
+            modifier = Modifier.clickable { restore.launch(arrayOf("*/*")) },
+        )
     }
 
     if (showingCode) {
@@ -321,7 +376,27 @@ fun SettingsScreen(viewModel: AppViewModel, modifier: Modifier = Modifier) {
         )
     }
     editing?.let { category ->
-        CategoryDialog(category, isNew = allCategories.none { it.id == category.id }, onSave = viewModel::saveCategory) { editing = null }
+        CategoryDialog(
+            category,
+            isNew = allCategories.none { it.id == category.id },
+            budget = budgets.find { it.id == category.id }?.amount,
+            currency = currency,
+            onSave = { edited, budget ->
+                if (edited != category) viewModel.saveCategory(edited)
+                viewModel.setBudget(edited.id, budget)
+            },
+        ) { editing = null }
+    }
+    editingRecurring?.let { item ->
+        RecurringSheet(
+            recurring = item,
+            isNew = recurring.none { it.id == item.id },
+            categories = allCategories,
+            currency = currency,
+            today = today,
+            onSave = { viewModel.saveRecurring(it); editingRecurring = null },
+            onDismiss = { editingRecurring = null },
+        )
     }
     if (naming) {
         TextDialog(
@@ -413,7 +488,17 @@ private fun qr(text: String): Bitmap {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CategoryDialog(category: Category, isNew: Boolean, onSave: (Category) -> Unit, onDismiss: () -> Unit) {
+private fun CategoryDialog(
+    category: Category,
+    isNew: Boolean,
+    budget: Long?,
+    currency: String,
+    onSave: (Category, budget: Long?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var limit by rememberSaveable { mutableStateOf(budget?.let { AmountEntry.of(it).localized(currency) }.orEmpty()) }
+    val parsedLimit = AmountEntry.parse(limit)?.hundredths?.takeIf { it > 0 }
+    val badLimit = limit.isNotBlank() && parsedLimit == null
     var name by rememberSaveable { mutableStateOf(category.name) }
     var emoji by rememberSaveable { mutableStateOf(category.emoji) }
     var color by rememberSaveable { mutableIntStateOf(Math.floorMod(category.color, categoryColors.size)) }
@@ -421,7 +506,7 @@ private fun CategoryDialog(category: Category, isNew: Boolean, onSave: (Category
         onDismissRequest = onDismiss,
         title = { Text(if (isNew) "Nueva categoría" else "Editar categoría") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     name, { name = it.take(24) },
                     label = { Text("Nombre") },
@@ -441,8 +526,16 @@ private fun CategoryDialog(category: Category, isNew: Boolean, onSave: (Category
                         )
                     }
                 }
+                OutlinedTextField(
+                    limit, { limit = it },
+                    label = { Text("Presupuesto mensual") },
+                    supportingText = { Text(if (badLimit) amountHint(currency) else "Opcional") },
+                    isError = badLimit,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                )
                 if (!isNew) {
-                    TextButton(onClick = { onSave(category.copy(deleted = true)); onDismiss() }) {
+                    TextButton(onClick = { onSave(category.copy(deleted = true), null); onDismiss() }) {
                         Text("Quitar categoría", color = MaterialTheme.colorScheme.error)
                     }
                 }
@@ -450,9 +543,9 @@ private fun CategoryDialog(category: Category, isNew: Boolean, onSave: (Category
         },
         confirmButton = {
             TextButton(
-                enabled = name.isNotBlank(),
+                enabled = name.isNotBlank() && !badLimit,
                 onClick = {
-                    onSave(category.copy(name = name.trim(), emoji = emoji.trim().ifEmpty { "🏷️" }, color = color))
+                    onSave(category.copy(name = name.trim(), emoji = emoji.trim().ifEmpty { "🏷️" }, color = color), parsedLimit)
                     onDismiss()
                 },
             ) { Text("Guardar") }

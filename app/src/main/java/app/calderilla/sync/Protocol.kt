@@ -1,7 +1,9 @@
 package app.calderilla.sync
 
+import app.calderilla.data.Budget
 import app.calderilla.data.Category
 import app.calderilla.data.Expense
+import app.calderilla.data.Recurring
 import app.calderilla.data.Syncable
 import app.calderilla.data.Version
 import java.io.ByteArrayInputStream
@@ -33,7 +35,10 @@ interface SyncStore {
     fun merge(incoming: List<Syncable>): Int
 }
 
-data class Hello(val id: String, val name: String, val currency: String, val port: Int)
+/** Tipos de fila que entiende esta versión: 2 añade presupuestos y gastos fijos. */
+const val SCHEMA = 2
+
+data class Hello(val id: String, val name: String, val currency: String, val port: Int, val schema: Int = SCHEMA)
 
 data class SyncResult(val peer: Hello, val received: Int, val sent: Int)
 
@@ -94,7 +99,7 @@ object Protocol {
         if (peer.id != peerId) throw SyncException.Untrusted()
         if (peer.currency != me.currency) throw SyncException.CurrencyMismatch(me.currency, peer.currency)
 
-        val missing = missingFrom(mine, answer.getJSONObject("versions"))
+        val missing = missingFrom(mine, answer.getJSONObject("versions"), peer)
         val received = store.merge(answer.getJSONArray("rows").toRows())
         channel.send(JSONObject().put("rows", missing.toJson()))
         channel.receive() // El otro lado confirma que ya lo ha guardado.
@@ -139,7 +144,7 @@ object Protocol {
 
         val mine = store.snapshot()
         val sameCurrency = peer.currency == me.currency
-        val missing = if (sameCurrency) missingFrom(mine, request.getJSONObject("versions")) else emptyList()
+        val missing = if (sameCurrency) missingFrom(mine, request.getJSONObject("versions"), peer) else emptyList()
         channel.send(
             JSONObject().put("hello", me.toJson()).put("versions", versionsOf(mine)).put("rows", missing.toJson()),
         )
@@ -161,7 +166,9 @@ object Protocol {
 
     private fun randomBytes(size: Int) = ByteArray(size).also(random::nextBytes)
 
-    private fun missingFrom(mine: List<Syncable>, theirs: JSONObject): List<Syncable> = mine.filter { row ->
+    private fun missingFrom(mine: List<Syncable>, theirs: JSONObject, peer: Hello): List<Syncable> = mine.filter { row ->
+        // La 1.3 y anteriores cortan la sincronización si reciben un tipo que no conocen.
+        if (peer.schema < 2 && row !is Expense && row !is Category) return@filter false
         val known = theirs.optJSONArray(row.syncKey)
         known == null || row.version > Version(known.getLong(0), known.getString(1))
     }
@@ -242,15 +249,17 @@ private val Syncable.syncKey: String
     get() = when (this) {
         is Expense -> "e:$id"
         is Category -> "c:$id"
+        is Budget -> "b:$id"
+        is Recurring -> "r:$id"
     }
 
 private fun Hello.toJson() =
-    JSONObject().put("id", id).put("name", name).put("currency", currency).put("port", port)
+    JSONObject().put("id", id).put("name", name).put("currency", currency).put("port", port).put("schema", schema)
 
 private fun JSONObject.toHello() =
-    Hello(getString("id"), getString("name").take(60), getString("currency"), getInt("port"))
+    Hello(getString("id"), getString("name").take(60), getString("currency"), getInt("port"), optInt("schema", 1))
 
-private fun List<Syncable>.toJson() = JSONArray().also { array ->
+internal fun List<Syncable>.toJson() = JSONArray().also { array ->
     forEach { row ->
         val json = JSONObject()
             .put("id", row.id).put("deleted", row.deleted).put("stamp", row.stamp).put("editor", row.editor)
@@ -260,14 +269,19 @@ private fun List<Syncable>.toJson() = JSONArray().also { array ->
                 .put("archived", row.archived)
             is Category -> json.put("type", "category").put("name", row.name).put("emoji", row.emoji)
                 .put("color", row.color).put("position", row.position)
+            is Budget -> json.put("type", "budget").put("amount", row.amount)
+            is Recurring -> json.put("type", "recurring").put("amount", row.amount).put("category", row.categoryId)
+                .put("note", row.note).put("start", row.start).put("everyMonths", row.everyMonths)
+                .put("createdBy", row.createdBy)
         }
         array.put(json)
     }
 }
 
-private fun JSONArray.toRows(): List<Syncable> = List(length()) { index ->
+/** Los tipos desconocidos, de versiones futuras, se pasan por alto. */
+internal fun JSONArray.toRows(): List<Syncable> = (0 until length()).mapNotNull { index ->
     with(getJSONObject(index)) {
-        when (val type = getString("type")) {
+        when (getString("type")) {
             "expense" -> Expense(
                 id = getString("id"), amount = getLong("amount"), categoryId = getString("category"),
                 note = getString("note"), day = getLong("day"), createdAt = getLong("createdAt"),
@@ -280,7 +294,17 @@ private fun JSONArray.toRows(): List<Syncable> = List(length()) { index ->
                 color = getInt("color"), position = getInt("position"), deleted = getBoolean("deleted"),
                 stamp = getLong("stamp"), editor = getString("editor"),
             )
-            else -> throw JSONException("Tipo desconocido: $type")
+            "budget" -> Budget(
+                id = getString("id"), amount = getLong("amount"), deleted = getBoolean("deleted"),
+                stamp = getLong("stamp"), editor = getString("editor"),
+            )
+            "recurring" -> Recurring(
+                id = getString("id"), amount = getLong("amount"), categoryId = getString("category"),
+                note = getString("note"), start = getLong("start"), everyMonths = getInt("everyMonths"),
+                createdBy = getString("createdBy"), deleted = getBoolean("deleted"),
+                stamp = getLong("stamp"), editor = getString("editor"),
+            )
+            else -> null
         }
     }
 }
