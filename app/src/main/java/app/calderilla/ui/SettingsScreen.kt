@@ -112,6 +112,7 @@ fun SettingsScreen(viewModel: AppViewModel, modifier: Modifier = Modifier) {
     val currency by viewModel.currency.collectAsStateWithLifecycle()
 
     val personName by viewModel.personName.collectAsStateWithLifecycle()
+    val hideAmounts by viewModel.hideAmounts.collectAsStateWithLifecycle()
     val today by viewModel.today.collectAsStateWithLifecycle()
     val budgets by viewModel.budgets.collectAsStateWithLifecycle()
     val recurring by viewModel.recurring.collectAsStateWithLifecycle()
@@ -294,7 +295,7 @@ fun SettingsScreen(viewModel: AppViewModel, modifier: Modifier = Modifier) {
         SectionTitle("Anotar sin abrir la app")
         ListItem(
             headlineContent = { Text("Poner el widget en el inicio") },
-            supportingContent = { Text("Muestra el total de hoy y un botón para añadir") },
+            supportingContent = { Text("Agrándalo para ver el mes, tus categorías y los presupuestos") },
             modifier = Modifier.clickable {
                 val manager = AppWidgetManager.getInstance(context)
                 if (manager?.isRequestPinAppWidgetSupported == true) {
@@ -303,6 +304,12 @@ fun SettingsScreen(viewModel: AppViewModel, modifier: Modifier = Modifier) {
                     message = "Mantén pulsada la pantalla de inicio, toca Widgets y busca Calderilla."
                 }
             },
+        )
+        ListItem(
+            headlineContent = { Text("Ocultar importes en el widget") },
+            supportingContent = { Text("Para que no se vean en la pantalla de inicio") },
+            trailingContent = { Switch(checked = hideAmounts, onCheckedChange = null) },
+            modifier = Modifier.toggleable(hideAmounts, role = Role.Switch, onValueChange = viewModel::setHideAmounts),
         )
         ListItem(
             headlineContent = { Text("Añadir botón a los ajustes rápidos") },

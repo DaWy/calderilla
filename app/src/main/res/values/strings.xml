@@ -3,8 +3,8 @@
     <string name="add_expense">Añadir gasto</string>
     <string name="add">Añadir</string>
     <string name="today">Hoy</string>
-    <string name="widget_name">Gasto de hoy</string>
-    <string name="widget_description">El total de hoy y un botón para anotar</string>
+    <string name="widget_name">Gastos</string>
+    <string name="widget_description">El total de hoy y un botón para anotar. Más grande, también el mes, tus categorías y los presupuestos.</string>
     <string name="channel_name">Sincronización en segundo plano</string>
     <string name="zero" translatable="false">0</string>
 </resources>

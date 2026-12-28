@@ -72,6 +72,9 @@ fun ExpensesScreen(
     today: LocalDate,
     /** Quién anotó el gasto, si hay que distinguirlo. */
     authorOf: (Expense) -> String?,
+    /** Categoría que se está mirando, o null para todas. */
+    filter: String?,
+    onFilter: (String?) -> Unit,
     onMonth: (YearMonth) -> Unit,
     onOpen: (Expense) -> Unit,
     onArchive: (Expense) -> Unit,
@@ -80,7 +83,6 @@ fun ExpensesScreen(
     modifier: Modifier = Modifier,
 ) {
     val byId = remember(categories) { categories.associateBy { it.id } }
-    var filter by rememberSaveable(month) { mutableStateOf<String?>(null) }
     // Una categoría con presupuesto se ve aunque aún no se haya gastado nada en ella.
     val totals = remember(expenses, budgets, byId) {
         val spent = expenses.groupBy { it.categoryId }.mapValues { (_, list) -> list.sumOf { it.amount } }
@@ -127,7 +129,7 @@ fun ExpensesScreen(
                 share = total.toFloat() / totals.first().value.coerceAtLeast(1),
                 selected = filter == id,
                 dimmed = filter != null && filter != id,
-                onClick = { filter = if (filter == id) null else id },
+                onClick = { onFilter(if (filter == id) null else id) },
             )
         }
         days.forEach { (day, list, total) ->

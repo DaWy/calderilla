@@ -1,6 +1,8 @@
 package app.calderilla
 
 import android.Manifest
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -47,6 +49,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.calderilla.data.Expense
 import app.calderilla.data.Money
+import app.calderilla.quick.categoryId
+import app.calderilla.quick.categoryUri
 import app.calderilla.ui.AppViewModel
 import app.calderilla.ui.CalderillaTheme
 import app.calderilla.ui.CaptureScreen
@@ -66,13 +70,34 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Al recrearse por un giro, el acceso ya se atendió.
+        if (savedInstanceState == null) handle(intent)
         enableEdgeToEdge()
         setContent { CalderillaTheme { Main(viewModel) } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handle(intent)
+    }
+
+    private fun handle(intent: Intent) {
+        val reopened = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (intent.action == SHOW_EXPENSES && !reopened) viewModel.requestExpenses(intent.categoryId())
     }
 
     override fun onResume() {
         super.onResume()
         viewModel.refreshToday()
+    }
+
+    companion object {
+        private const val SHOW_EXPENSES = "app.calderilla.SHOW_EXPENSES"
+
+        /** Abre los gastos de este mes, todos o los de una categoría. */
+        fun showExpenses(context: Context, categoryId: String?): Intent =
+            Intent(context, MainActivity::class.java).setAction(SHOW_EXPENSES).setData(categoryId?.let(::categoryUri))
     }
 }
 
@@ -97,6 +122,16 @@ private fun Main(viewModel: AppViewModel) {
     val last by viewModel.lastAdded.collectAsStateWithLifecycle()
     val todayTotal by viewModel.todayTotal.collectAsStateWithLifecycle()
 
+    val filter by viewModel.filter.collectAsStateWithLifecycle()
+    val openExpenses by viewModel.openExpenses.collectAsStateWithLifecycle()
+    LaunchedEffect(openExpenses) {
+        if (openExpenses) {
+            tab = Tab.Expenses
+            searching = false
+            editingId = null
+            viewModel.expensesOpened()
+        }
+    }
     val budgetList by viewModel.budgets.collectAsStateWithLifecycle()
     val budgets = remember(budgetList) { budgetList.associate { it.id to it.amount } }
     val spent by viewModel.spentThisMonth.collectAsStateWithLifecycle()
@@ -201,6 +236,8 @@ private fun Main(viewModel: AppViewModel) {
                 currency = currency,
                 today = today,
                 budgets = budgets,
+                filter = filter,
+                onFilter = viewModel::setFilter,
                 authorOf = ::authorOf,
                 onMonth = viewModel::showMonth,
                 onOpen = { editingId = it.id },

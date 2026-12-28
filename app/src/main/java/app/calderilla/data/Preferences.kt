@@ -49,6 +49,16 @@ class Preferences(context: Context) {
         _background.value = on
     }
 
+    private val _hideAmounts = MutableStateFlow(prefs.getBoolean("hideAmounts", false))
+
+    /** No mostrar importes en el widget. */
+    val hideAmounts = _hideAmounts.asStateFlow()
+
+    fun setHideAmounts(on: Boolean) {
+        prefs.edit { putBoolean("hideAmounts", on) }
+        _hideAmounts.value = on
+    }
+
     /** El permiso de notificaciones se pide solo una vez sin que el usuario lo busque. */
     var askedNotifications: Boolean
         get() = prefs.getBoolean("askedNotifications", false)

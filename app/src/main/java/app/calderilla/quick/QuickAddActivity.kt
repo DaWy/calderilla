@@ -1,5 +1,7 @@
 package app.calderilla.quick
 
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -28,19 +30,31 @@ import app.calderilla.data.Money
 import app.calderilla.ui.AppViewModel
 import app.calderilla.ui.CalderillaTheme
 import app.calderilla.ui.CaptureScreen
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /** Panel sobre lo que hubiera en pantalla: anota un gasto y desaparece. */
 class QuickAddActivity : ComponentActivity() {
     private val viewModel: AppViewModel by viewModels()
 
+    /** Categoría tocada en el widget. */
+    private val chosen = MutableStateFlow<String?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        chosen.value = intent.categoryId()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        chosen.value = intent.categoryId()
         enableEdgeToEdge()
         setContent {
             CalderillaTheme {
                 val categories by viewModel.categories.collectAsStateWithLifecycle()
                 val currency by viewModel.currency.collectAsStateWithLifecycle()
                 val today by viewModel.today.collectAsStateWithLifecycle()
+                val chosenId by chosen.collectAsStateWithLifecycle()
                 Box(
                     Modifier.fillMaxSize().clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -68,6 +82,8 @@ class QuickAddActivity : ComponentActivity() {
                                 finish()
                             },
                             modifier = Modifier.navigationBarsPadding(),
+                            preselected = categories.find { it.id == chosenId && !it.deleted },
+                            onChangeCategory = { chosen.value = null },
                         ) {
                             Text("Nuevo gasto", Modifier.padding(top = 20.dp), style = MaterialTheme.typography.titleMedium)
                         }
@@ -80,5 +96,10 @@ class QuickAddActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshToday()
+    }
+
+    companion object {
+        fun inCategory(context: Context, categoryId: String) =
+            Intent(context, QuickAddActivity::class.java).setData(categoryUri(categoryId))
     }
 }

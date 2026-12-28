@@ -18,10 +18,12 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -64,6 +66,9 @@ fun CaptureScreen(
     today: LocalDate,
     onSave: (amount: Long, category: Category, note: String, day: LocalDate) -> Unit,
     modifier: Modifier = Modifier,
+    /** Categoría ya elegida: en vez de la cuadrícula hay un botón para guardar en ella. */
+    preselected: Category? = null,
+    onChangeCategory: () -> Unit = {},
     header: @Composable () -> Unit,
 ) {
     var typed by rememberSaveable { mutableStateOf("") }
@@ -135,7 +140,12 @@ fun CaptureScreen(
                     modifier = Modifier.weight(1f, fill = false),
                 )
             }
-            LazyVerticalGrid(
+            if (preselected != null) {
+                Button(onClick = { save(preselected) }, Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    Text("Guardar en ${preselected.emoji} ${preselected.name}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                TextButton(onClick = onChangeCategory, Modifier.align(Alignment.CenterHorizontally)) { Text("Otra categoría") }
+            } else LazyVerticalGrid(
                 columns = GridCells.Fixed(4),
                 modifier = Modifier.heightIn(max = 196.dp).padding(vertical = 4.dp),
             ) {

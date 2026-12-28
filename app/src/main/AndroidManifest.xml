@@ -53,7 +53,7 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
-        <!-- exported: los accesos directos los abre el lanzador. Solo muestra el teclado, no acepta datos. -->
+        <!-- exported: los accesos directos los abre el lanzador. Lo único que acepta es una categoría que preseleccionar. -->
         <activity
             android:name=".quick.QuickAddActivity"
             android:excludeFromRecents="true"

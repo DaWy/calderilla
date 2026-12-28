@@ -3,4 +3,6 @@
     <color name="widget_text">#E3EBF0</color>
     <color name="widget_button">#9CCBF0</color>
     <color name="widget_button_text">#05324F</color>
+    <color name="widget_track">#36434C</color>
+    <color name="widget_exceeded">#FFB4AB</color>
 </resources>

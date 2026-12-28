@@ -13,6 +13,8 @@ import app.calderilla.sync.SyncManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 class CalderillaApp : Application() {
@@ -35,6 +37,10 @@ class CalderillaApp : Application() {
         scope.launch { repository.seed() }
         // Cubre los cambios con la app abierta: vincular un móvil, dar el permiso o activar el ajuste.
         scope.launch { sync.backgroundWanted.collect { if (it) NearbySyncService.startIfWanted(this@CalderillaApp) } }
+        scope.launch {
+            combine(prefs.currency, prefs.hideAmounts) { currency, hidden -> currency to hidden }.drop(1)
+                .collect { TodayWidget.refresh(this@CalderillaApp) }
+        }
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
                 scope.launch(Dispatchers.IO) { repository.addDue() }

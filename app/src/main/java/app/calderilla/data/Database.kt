@@ -18,8 +18,8 @@ interface ExpenseDao {
     @Query("SELECT COALESCE(SUM(amount), 0) FROM expense WHERE deleted = 0 AND day = :day")
     fun totalOn(day: Long): Flow<Long>
 
-    @Query("SELECT COALESCE(SUM(amount), 0) FROM expense WHERE deleted = 0 AND day = :day")
-    fun totalOnNow(day: Long): Long
+    @Query("SELECT * FROM expense WHERE deleted = 0 AND day BETWEEN :from AND :to")
+    fun betweenNow(from: Long, to: Long): List<Expense>
 
     @Query("SELECT * FROM expense WHERE deleted = 0 ORDER BY day, createdAt")
     fun allLive(): List<Expense>
@@ -62,6 +62,9 @@ interface CategoryDao {
 interface BudgetDao {
     @Query("SELECT * FROM budget WHERE deleted = 0")
     fun observeLive(): Flow<List<Budget>>
+
+    @Query("SELECT * FROM budget WHERE deleted = 0")
+    fun live(): List<Budget>
 
     @Query("SELECT * FROM budget")
     fun all(): List<Budget>

@@ -84,8 +84,33 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _today.value = LocalDate.now()
     }
 
+    private val _filter = MutableStateFlow<String?>(null)
+
+    /** Categoría que se mira en Gastos, o null para todas. */
+    val filter = _filter.asStateFlow()
+
+    fun setFilter(categoryId: String?) {
+        _filter.value = categoryId
+    }
+
     fun showMonth(month: YearMonth) {
         _month.value = month
+        _filter.value = null
+    }
+
+    private val _openExpenses = MutableStateFlow(false)
+
+    /** Verdadero si se ha pedido ver Gastos desde el widget y aún no se ha atendido. */
+    val openExpenses = _openExpenses.asStateFlow()
+
+    fun requestExpenses(categoryId: String?) {
+        showMonth(YearMonth.now())
+        _filter.value = categoryId
+        _openExpenses.value = true
+    }
+
+    fun expensesOpened() {
+        _openExpenses.value = false
     }
 
     fun add(amount: Long, categoryId: String, note: String, day: LocalDate) {
@@ -151,6 +176,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         app.prefs.setPersonName(name)
         sync.resendAll()
     }
+
+    val hideAmounts = app.prefs.hideAmounts
+
+    fun setHideAmounts(on: Boolean) = app.prefs.setHideAmounts(on)
 
     fun setCurrency(code: String) = app.prefs.setCurrency(code)
 
