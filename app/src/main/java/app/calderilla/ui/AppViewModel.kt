@@ -31,6 +31,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val deviceId = app.prefs.deviceId
     val deviceName = app.prefs.deviceName
     val currency = app.prefs.currency
+    val background = app.prefs.background
 
     private val _today = MutableStateFlow(LocalDate.now())
     val today = _today.asStateFlow()
@@ -93,6 +94,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val moved = order.mapIndexed { position, c -> c.copy(position = position) }.filterIndexed { i, c -> c != visible.find { it.id == order[i].id } }
         app.scope.launch { repo.saveAll(moved) }
     }
+
+    fun setBackground(on: Boolean) = app.prefs.setBackground(on)
+
+    /** Verdadero una sola vez: la primera que hace falta la notificación fija. */
+    fun shouldAskNotifications(): Boolean = !app.prefs.askedNotifications.also { app.prefs.askedNotifications = true }
 
     fun setCurrency(code: String) = app.prefs.setCurrency(code)
 

@@ -20,6 +20,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelUuid
 import android.os.SystemClock
 import android.util.Log
@@ -47,7 +49,8 @@ enum class BluetoothState { Unsupported, NeedsPermission, Off, On }
 @SuppressLint("MissingPermission") // Solo se usa con state == On, que exige los permisos.
 class BluetoothLink(
     private val context: Context,
-    private val onAppeared: (tag: String) -> Unit,
+    /** Se llama a menudo mientras el otro está cerca; [isNew] marca que acaba de aparecer. */
+    private val onSeen: (tag: String, isNew: Boolean) -> Unit,
     private val onClient: (BluetoothSocket) -> Unit,
 ) {
     private class Nearby(val device: BluetoothDevice, val channel: Int, val seenAt: Long)
@@ -59,29 +62,32 @@ class BluetoothLink(
 
     private var ownId: String? = null
     private var server: BluetoothServerSocket? = null
+    private var radio: Radio? = null
     private var advertising: AdvertiseCallback? = null
+    private var announcingFast = false
     private var scanning: ScanCallback? = null
+    private var searching = Search.None
+    private var searchingSince = 0L
+    private val searchStarts = ArrayDeque<Long>()
+    private val handler = Handler(Looper.getMainLooper())
 
     private val switched = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = refresh()
     }
 
+    /** Ajusta lo que hace Bluetooth. Con [wanted] null se cierra. */
     @Synchronized
-    fun start(deviceId: String) {
-        if (ownId == null) {
+    fun set(deviceId: String, wanted: Radio?) {
+        if (wanted != null && radio == null) {
             ContextCompat.registerReceiver(
                 context, switched, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED,
             )
+        } else if (wanted == null && radio != null) {
+            context.unregisterReceiver(switched)
         }
         ownId = deviceId
+        radio = wanted
         refresh()
-    }
-
-    @Synchronized
-    fun stop() {
-        if (ownId != null) context.unregisterReceiver(switched)
-        ownId = null
-        close()
     }
 
     /** Vuelve a mirar permisos y encendido, y abre o cierra según corresponda. */
@@ -89,11 +95,14 @@ class BluetoothLink(
     fun refresh() {
         _state.value = currentState()
         val id = ownId
-        if (_state.value != BluetoothState.On || id == null) {
+        val wanted = radio
+        if (_state.value != BluetoothState.On || id == null || wanted == null) {
             close()
-        } else if (server == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
-                open(id)
+                val socket = server ?: listen()
+                announce(id, socket.psm, wanted.announceFast)
+                search(wanted.search)
             } catch (e: IOException) {
                 Log.w(TAG, "No se pudo abrir Bluetooth", e)
                 close()
@@ -111,9 +120,8 @@ class BluetoothLink(
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
-    private fun open(deviceId: String) {
-        val adapter = adapter ?: return
-        val socket = adapter.listenUsingInsecureL2capChannel()
+    private fun listen(): BluetoothServerSocket {
+        val socket = checkNotNull(adapter).listenUsingInsecureL2capChannel()
         server = socket
         thread(name = "bluetooth", isDaemon = true) {
             while (true) {
@@ -125,37 +133,78 @@ class BluetoothLink(
                 onClient(client)
             }
         }
+        return socket
+    }
 
+    private fun announce(deviceId: String, channel: Int, fast: Boolean) {
+        if (advertising != null && announcingFast == fast) return
+        stopAnnouncing()
+        val advertiser = adapter?.bluetoothLeAdvertiser ?: return
         // Con anuncio y respuesta de 31 bytes, el identificador entero no cabe: va una huella.
-        val announcement = ByteBuffer.allocate(TAG_SIZE + 2).put(tagBytes(deviceId)).putShort(socket.psm.toShort()).array()
-        advertising = Advertiser().also {
-            adapter.bluetoothLeAdvertiser?.startAdvertising(
-                AdvertiseSettings.Builder()
-                    .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
-                    .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
-                    .setConnectable(true)
-                    .build(),
-                AdvertiseData.Builder().addServiceUuid(SERVICE).build(),
-                AdvertiseData.Builder().addServiceData(SERVICE, announcement).build(),
-                it,
-            )
+        val announcement = ByteBuffer.allocate(TAG_SIZE + 2).put(tagBytes(deviceId)).putShort(channel.toShort()).array()
+        val mode = if (fast) AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY else AdvertiseSettings.ADVERTISE_MODE_LOW_POWER
+        val callback = Advertiser()
+        advertiser.startAdvertising(
+            AdvertiseSettings.Builder()
+                .setAdvertiseMode(mode)
+                .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
+                .setConnectable(true)
+                .build(),
+            AdvertiseData.Builder().addServiceUuid(SERVICE).build(),
+            AdvertiseData.Builder().addServiceData(SERVICE, announcement).build(),
+            callback,
+        )
+        advertising = callback
+        announcingFast = fast
+    }
+
+    private fun search(wanted: Search) {
+        val now = SystemClock.elapsedRealtime()
+        if (wanted == Search.None) return stopSearching()
+        if (scanning != null && searching == wanted && now - searchingSince < RENEW_AFTER) return
+        // Android ignora en silencio a quien inicia más de cinco búsquedas en 30 segundos.
+        while (searchStarts.isNotEmpty() && now - searchStarts.first() > 30_000) searchStarts.removeFirst()
+        if (searchStarts.size >= 4) {
+            handler.removeCallbacksAndMessages(null)
+            handler.postDelayed(::refresh, 10_000)
+            return
         }
-        scanning = Scanner().also {
-            adapter.bluetoothLeScanner?.startScan(
-                listOf(ScanFilter.Builder().setServiceUuid(SERVICE).build()),
-                ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),
-                it,
-            )
+        stopSearching()
+        val scanner = adapter?.bluetoothLeScanner ?: return
+        val mode = when (wanted) {
+            Search.Fast -> ScanSettings.SCAN_MODE_LOW_LATENCY
+            Search.Balanced -> ScanSettings.SCAN_MODE_BALANCED
+            else -> ScanSettings.SCAN_MODE_LOW_POWER
         }
+        val callback = Scanner()
+        scanner.startScan(
+            listOf(ScanFilter.Builder().setServiceUuid(SERVICE).build()),
+            ScanSettings.Builder().setScanMode(mode).build(),
+            callback,
+        )
+        searchStarts += now
+        scanning = callback
+        searching = wanted
+        searchingSince = now
+    }
+
+    // Si Bluetooth se ha apagado o se ha retirado el permiso, Android ya lo ha detenido por su cuenta.
+    private fun stopAnnouncing() {
+        advertising?.let { runCatching { adapter?.bluetoothLeAdvertiser?.stopAdvertising(it) } }
+        advertising = null
+    }
+
+    private fun stopSearching() {
+        scanning?.let { runCatching { adapter?.bluetoothLeScanner?.stopScan(it) } }
+        scanning = null
+        searching = Search.None
     }
 
     private fun close() {
-        // Si Bluetooth se ha apagado o se ha retirado el permiso, Android ya lo ha detenido por su cuenta.
-        advertising?.let { runCatching { adapter?.bluetoothLeAdvertiser?.stopAdvertising(it) } }
-        scanning?.let { runCatching { adapter?.bluetoothLeScanner?.stopScan(it) } }
+        handler.removeCallbacksAndMessages(null)
+        stopAnnouncing()
+        stopSearching()
         runCatching { server?.close() }
-        advertising = null
-        scanning = null
         server = null
         nearby.value = emptyMap()
     }
@@ -185,7 +234,8 @@ class BluetoothLink(
             val before = nearby.value[tag]
             nearby.update { it + (tag to Nearby(result.device, channel, SystemClock.elapsedRealtime())) }
             // Cada vez que se abre la app cambia el canal o la dirección: es una aparición nueva.
-            if (before == null || !before.isFresh() || before.channel != channel || before.device != result.device) onAppeared(tag)
+            val isNew = before == null || !before.isFresh() || before.channel != channel || before.device != result.device
+            onSeen(tag, isNew)
         }
 
         override fun onScanFailed(errorCode: Int) {
@@ -203,6 +253,7 @@ class BluetoothLink(
         private const val TAG = "BluetoothLink"
         private const val TAG_SIZE = 8
         private const val FRESH_FOR = 20_000L
+        private const val RENEW_AFTER = 4 * 60_000L
         private val SERVICE = ParcelUuid(UUID.fromString("c41de711-1a5e-4b0d-9a57-05ca1de12111"))
 
         /** Android 12 separó Bluetooth de la ubicación; antes, buscar aparatos cercanos la exigía. */

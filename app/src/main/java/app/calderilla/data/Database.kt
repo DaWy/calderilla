@@ -80,6 +80,13 @@ interface PeerDao {
 interface StampDao {
     @Query("SELECT MAX((SELECT COALESCE(MAX(stamp), 0) FROM expense), (SELECT COALESCE(MAX(stamp), 0) FROM category))")
     fun latest(): Long
+
+    /** Última edición hecha en este móvil, para saber si queda algo por enviar. */
+    @Query(
+        "SELECT MAX((SELECT COALESCE(MAX(stamp), 0) FROM expense WHERE editor = :editor), " +
+            "(SELECT COALESCE(MAX(stamp), 0) FROM category WHERE editor = :editor))",
+    )
+    fun latestBy(editor: String): Long
 }
 
 @Database(entities = [Expense::class, Category::class, Peer::class], version = 1)

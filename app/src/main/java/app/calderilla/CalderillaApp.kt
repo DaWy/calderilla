@@ -7,6 +7,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import app.calderilla.data.AppDatabase
 import app.calderilla.data.Preferences
 import app.calderilla.data.Repository
+import app.calderilla.quick.NearbySyncService
 import app.calderilla.quick.TodayWidget
 import app.calderilla.sync.SyncManager
 import kotlinx.coroutines.CoroutineScope
@@ -19,7 +20,7 @@ class CalderillaApp : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val prefs by lazy { Preferences(this) }
     val database by lazy { AppDatabase.open(this) }
-    val sync: SyncManager by lazy { SyncManager(this, scope, database.peers(), prefs) { repository } }
+    val sync: SyncManager by lazy { SyncManager(this, scope, database.peers(), database.stamps(), prefs) { repository } }
     val repository: Repository by lazy {
         Repository(
             db = database,
@@ -32,8 +33,14 @@ class CalderillaApp : Application() {
     override fun onCreate() {
         super.onCreate()
         scope.launch { repository.seed() }
+        // Cubre los cambios con la app abierta: vincular un móvil, dar el permiso o activar el ajuste.
+        scope.launch { sync.backgroundWanted.collect { if (it) NearbySyncService.startIfWanted(this@CalderillaApp) } }
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
-            override fun onStart(owner: LifecycleOwner) = sync.start()
+            override fun onStart(owner: LifecycleOwner) {
+                sync.start()
+                scope.launch { NearbySyncService.startIfWanted(this@CalderillaApp) }
+            }
+
             override fun onStop(owner: LifecycleOwner) = sync.stopSoon()
         })
     }

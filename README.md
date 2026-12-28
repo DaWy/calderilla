@@ -3,7 +3,7 @@
 App Android nativa (Kotlin, Jetpack Compose, Room) para anotar gastos diarios. Sin cuentas ni servidores.
 
 - **Anotar:** importe y toque en la categoría; ese toque guarda. También desde el widget, el botón de ajustes rápidos y la pulsación larga en el icono.
-- **Sincronizar:** dos móviles se vinculan con un código QR y se pasan los gastos directamente, cifrados con AES-256-GCM: por la red local (TCP, mDNS) o por Bluetooth (BLE L2CAP, Android 10 o posterior), que también sirve si una VPN bloquea la red local. Funciona mientras la app está abierta en los dos.
+- **Sincronizar:** dos móviles se vinculan con un código QR y se pasan los gastos directamente, cifrados con AES-256-GCM: por la red local (TCP, mDNS) o por Bluetooth (BLE L2CAP, Android 10 o posterior), que también sirve si una VPN bloquea la red local. Con la app cerrada (Android 12 o posterior) lo hacen solos por Bluetooth al estar cerca: cada móvil se anuncia, y solo busca al otro el que tiene algo pendiente de enviar.
 - **Conflictos:** gana la edición más reciente de cada gasto; los borrados también se propagan.
 
 ## Instalar

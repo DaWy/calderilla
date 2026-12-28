@@ -25,4 +25,26 @@ class Preferences(context: Context) {
         prefs.edit { putString("currency", code) }
         _currency.value = code
     }
+
+    private val _background = MutableStateFlow(prefs.getBoolean("background", true))
+
+    /** Sincronizar por Bluetooth con la app cerrada. */
+    val background = _background.asStateFlow()
+
+    fun setBackground(on: Boolean) {
+        prefs.edit { putBoolean("background", on) }
+        _background.value = on
+    }
+
+    /** El permiso de notificaciones se pide solo una vez sin que el usuario lo busque. */
+    var askedNotifications: Boolean
+        get() = prefs.getBoolean("askedNotifications", false)
+        set(value) = prefs.edit { putBoolean("askedNotifications", value) }
+
+    /** Última edición propia que ese móvil ya tiene. */
+    fun sentTo(peerId: String): Long = prefs.getLong("sent-$peerId", 0)
+
+    fun setSentTo(peerId: String, stamp: Long) = prefs.edit { putLong("sent-$peerId", stamp) }
+
+    fun forget(peerId: String) = prefs.edit { remove("sent-$peerId") }
 }

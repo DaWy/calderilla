@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -44,6 +45,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -125,6 +127,7 @@ fun SettingsScreen(viewModel: AppViewModel, modifier: Modifier = Modifier) {
             }
         }
     }
+    val background by viewModel.background.collectAsStateWithLifecycle()
     val bluetooth by viewModel.sync.bluetoothState.collectAsStateWithLifecycle()
     // Lo que el usuario quería hacer; sigue adelante aunque rechace Bluetooth, porque queda la Wi-Fi.
     var afterBluetooth by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -169,7 +172,7 @@ fun SettingsScreen(viewModel: AppViewModel, modifier: Modifier = Modifier) {
         peers.forEach { peer ->
             ListItem(
                 headlineContent = { Text(peer.name) },
-                supportingContent = { Text(describe(status[peer.id], peer.lastSync)) },
+                supportingContent = { Text(describe(status[peer.id], peer.lastSync, background)) },
                 leadingContent = { M3Icon(painterResource(R.drawable.ic_phone), contentDescription = null) },
                 trailingContent = { TextButton(onClick = { unpairing = peer }) { Text("Desvincular") } },
             )
@@ -187,6 +190,14 @@ fun SettingsScreen(viewModel: AppViewModel, modifier: Modifier = Modifier) {
                         }
                     }) { Text("Activar") }
                 },
+            )
+        }
+        if (peers.isNotEmpty() && bluetooth != BluetoothState.Unsupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ListItem(
+                headlineContent = { Text("Sincronizar con la app cerrada") },
+                supportingContent = { Text("Al estar cerca, por Bluetooth. Mantiene una notificación con el total de hoy.") },
+                trailingContent = { Switch(checked = background, onCheckedChange = null) },
+                modifier = Modifier.toggleable(background, role = Role.Switch, onValueChange = viewModel::setBackground),
             )
         }
         FlowRow(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -311,12 +322,13 @@ private fun SectionTitle(text: String) = Text(
     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 4.dp),
 )
 
-private fun describe(status: PeerStatus?, lastSync: Long?): String {
+private fun describe(status: PeerStatus?, lastSync: Long?, background: Boolean): String {
     val last = lastSync?.let { "Última vez: " + DateUtils.getRelativeTimeSpanString(it, System.currentTimeMillis(), 0) }
         ?: "Aún sin sincronizar"
     return when (status) {
         PeerStatus.Syncing -> "Sincronizando…"
         PeerStatus.Synced -> "Al día"
+        PeerStatus.NotFound if background -> "$last. Se sincronizarán solos al estar cerca."
         PeerStatus.NotFound -> "$last. Para sincronizar, abre la app en los dos móviles, cerca o en la misma Wi-Fi."
         is PeerStatus.Failed -> status.reason
         null -> last
